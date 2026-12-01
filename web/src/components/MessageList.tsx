@@ -171,7 +171,7 @@ interface MessageListProps {
 	userPromptNonce?: number;
 }
 
-export function MessageList({
+export const MessageList = memo(function MessageList({
 	state,
 	liveOutputs,
 	toolStatuses,
@@ -303,6 +303,14 @@ export function MessageList({
 		// 安静模式下流式工具过程同样折叠进单行摘要，仅保留已有正文输出或带交互草案卡的消息（hideProcessBlocks 隐藏其中过程胶囊）。
 		return foldQuietItems(items, { toolResults });
 	}, [visibleMessages, clusterOptions, quietActive, toolResults]);
+
+	// 冷开时服务端窗口可能整页都是 toolResult（前端聚类会跳过它们，见 issue #1070）。
+	// 此时自动继续向前补页，避免消息区一直没有可渲染内容；每页仍走既有节流。
+	useEffect(() => {
+		if (readOnly || preview || state.messages.length === 0 || clusteredItems.length > 0 || !hasEarlier) return;
+		const timer = setTimeout(() => loadEarlier(), 150);
+		return () => clearTimeout(timer);
+	}, [readOnly, preview, state.messages.length, state.historyStart, clusteredItems.length, hasEarlier, loadEarlier]);
 
 	const {
 		virtualOn,
@@ -917,4 +925,4 @@ export function MessageList({
 			<SaveImageDialog />
 		</div>
 	);
-}
+});

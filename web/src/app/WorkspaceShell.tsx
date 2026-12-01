@@ -1,6 +1,7 @@
 import {
 	lazy,
 	Suspense,
+	useCallback,
 	type ComponentProps,
 	type CSSProperties,
 	type Dispatch,
@@ -352,6 +353,21 @@ export function WorkspaceShell({
 	const t = useT();
 	const terminalDock = useTerminalDock();
 	const terminalSide = isMobile ? "bottom" : terminalDock.side;
+
+	// 心跳每 2s 会换新 ChatState 顶层对象；这两个回调若写成内联箭头，
+	// 会让 MessageList → Message → 数百个 ToolCallBlock 的 memo 全部失配（issue #1070）。
+	const onKillBash = useCallback(() => {
+		const conversationId = chat.state?.conversationId;
+		if (conversationId && !chat.transition) send({ type: "abort_bash", conversationId });
+	}, [chat.state?.conversationId, chat.transition, send]);
+	const onRetry = useCallback(() => {
+		if (send({ type: "retry_last" })) {
+			const m = chat.state?.model;
+			if (m) recordModelUsage(`${m.provider}/${m.id}`);
+		}
+	}, [chat.state?.model, send]);
+	const onJumpDone = useCallback(() => setSearchJump(null), [setSearchJump]);
+	const onUrlJumpDone = useCallback(() => setUrlJump(null), [setUrlJump]);
 
 	return (
 		<div
@@ -824,16 +840,8 @@ export function WorkspaceShell({
 															liveOutputs={chat.liveOutputs}
 															toolStatuses={chat.toolStatuses}
 															onEdit={onEditMessage}
-															onKillBash={() => {
-																const conversationId = chat.state?.conversationId;
-																if (conversationId && !chat.transition) send({ type: "abort_bash", conversationId });
-															}}
-															onRetry={() => {
-																if (send({ type: "retry_last" })) {
-																	const m = chat.state?.model;
-																	if (m) recordModelUsage(`${m.provider}/${m.id}`);
-																}
-															}}
+															onKillBash={onKillBash}
+															onRetry={onRetry}
 															onRemoveQueued={onRemoveQueued}
 															onRecallQueued={onRecallQueued}
 															thinkingWrap={chat.settings?.thinkingWrap ?? true}
@@ -846,11 +854,11 @@ export function WorkspaceShell({
 																!!chat.reaskConversationId && chat.reaskConversationId === chat.state?.conversationId
 															}
 															jumpTarget={searchJump}
-															onJumpDone={() => setSearchJump(null)}
+															onJumpDone={onJumpDone}
 															urlJumpMessageId={
 																urlJump && urlJump.sessionId === chat.state.sessionId ? urlJump.messageId : null
 															}
-															onUrlJumpDone={() => setUrlJump(null)}
+															onUrlJumpDone={onUrlJumpDone}
 															userPromptNonce={userPromptNonce}
 														/>
 													</>
