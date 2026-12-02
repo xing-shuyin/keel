@@ -1238,7 +1238,20 @@ export class DesktopBrowserHost {
 		if (this.shortcutContents.has(contents)) return;
 		this.shortcutContents.add(contents);
 		contents.on("before-input-event", (event, input) => {
-			if (input.type !== "keyDown" || !(input.control || input.meta)) return;
+			if (input.type !== "keyDown") return;
+			// 刷新：F5 / Ctrl+R / Cmd+R。必须比下面的修饰键门槛更早——F5 本身不带修饰键。
+			// 判据只看「发键的是哪个 webContents」：Agent 视图刷自己，其余（浏览器标签、外壳页）
+			// 刷当前标签。壳页面里那份 Ctrl+R 实现已删，窗口级快捷键只住在这里。
+			if (
+				input.key === "F5" ||
+				((input.control || input.meta) && !input.alt && !input.shift && input.key.toLowerCase() === "r")
+			) {
+				event.preventDefault();
+				if (contents === this.agent?.webContents) contents.reload();
+				else this.browser.reload();
+				return;
+			}
+			if (!(input.control || input.meta)) return;
 			const key = input.key.toLowerCase();
 			if (contents === this.agent?.webContents && this.forwardAgentShortcut(input)) {
 				event.preventDefault();

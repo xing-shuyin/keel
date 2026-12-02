@@ -805,10 +805,6 @@ window.addEventListener("keydown", (event) => {
 		event.preventDefault();
 		void call("tabs.close", { id: state.activeTabId }).catch(reportError);
 	}
-	if (key === "r") {
-		event.preventDefault();
-		void browserAction("reload").catch(reportError);
-	}
 	if (key === "d") {
 		event.preventDefault();
 		void addCurrentBookmark().catch(reportError);
