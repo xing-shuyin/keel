@@ -201,6 +201,22 @@ body.is-desktop-mac:not(.is-desktop-fullscreen) .topbar {
 	transform: scale(0.95);
 }
 
+/* 置顶：未置顶是斜侬的空心图钉，置顶后转正、实体填充 + 强调色底（切换有过渡，不靠 hover 才看出状态） */
+.win-ctrl-pin svg {
+	transform: rotate(-32deg) scale(0.94);
+	transition:
+		transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+		color 150ms ease;
+}
+
+.win-ctrl-btn.win-ctrl-pin.is-on {
+	color: var(--accent);
+}
+
+.win-ctrl-btn.win-ctrl-pin.is-on svg {
+	transform: rotate(0deg) scale(1);
+}
+
 .topbar.no-labels .win-ctrl-btn {
 	border-radius: 50%;
 }

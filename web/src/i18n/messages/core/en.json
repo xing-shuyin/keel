@@ -3933,6 +3933,8 @@
 	"windowMinimize": "Minimize",
 	"windowMaximize": "Maximize",
 	"windowRestore": "Restore",
+	"windowPin": "Always on top",
+	"windowUnpin": "Unpin from top",
 	"transitionSwitchWorkspace": "Switching to workspace: {path}",
 	"transitionStreamingSession": "Streaming session history…",
 	"transitionNewChat": "Initializing new chat…",

@@ -3937,6 +3937,8 @@
 		"windowMinimize": "最小化",
 		"windowMaximize": "最大化",
 		"windowRestore": "向下還原",
+		"windowPin": "窗口置顶",
+		"windowUnpin": "取消置顶",
 		"transitionSwitchWorkspace": "正在切換到工作目錄：{path}",
 		"transitionStreamingSession": "正在流式載入歷史會話…",
 		"transitionNewChat": "正在初始化新對話…",
