@@ -1521,6 +1521,23 @@ function wireWindowControls(): void {
 		return false;
 	});
 
+	ipcMain.handle("pi-desktop:window-toggle-always-on-top", (event) => {
+		assertTrustedDesktopRequest(event);
+		if (mainWin && !mainWin.isDestroyed()) {
+			mainWin.setAlwaysOnTop(!mainWin.isAlwaysOnTop());
+			return mainWin.isAlwaysOnTop();
+		}
+		return false;
+	});
+
+	ipcMain.handle("pi-desktop:window-is-always-on-top", (event) => {
+		assertTrustedDesktopRequest(event);
+		if (mainWin && !mainWin.isDestroyed()) {
+			return mainWin.isAlwaysOnTop();
+		}
+		return false;
+	});
+
 	ipcMain.handle("pi-desktop:set-title-bar-overlay", (event, opts: { color?: string; symbolColor?: string }) => {
 		assertTrustedDesktopRequest(event);
 		if (!mainWin || process.platform === "darwin") return false;

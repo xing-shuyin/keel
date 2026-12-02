@@ -79,6 +79,8 @@ contextBridge.exposeInMainWorld("piDesktop", {
 		toggleMaximize: () => ipcRenderer.invoke("pi-desktop:window-toggle-maximize"),
 		close: () => ipcRenderer.invoke("pi-desktop:window-close"),
 		isMaximized: () => ipcRenderer.invoke("pi-desktop:window-is-maximized"),
+		toggleAlwaysOnTop: () => ipcRenderer.invoke("pi-desktop:window-toggle-always-on-top"),
+		isAlwaysOnTop: () => ipcRenderer.invoke("pi-desktop:window-is-always-on-top"),
 		onMaximizedChange: (cb: (maximized: boolean) => void) => {
 			const listener = (_event: IpcRendererEvent, max: boolean) => cb(max);
 			ipcRenderer.on("pi-desktop:window-maximized-change", listener);

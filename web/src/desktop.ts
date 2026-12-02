@@ -5,6 +5,9 @@ export interface DesktopWindowBridge {
 	toggleMaximize: () => Promise<boolean>;
 	close: () => Promise<boolean>;
 	isMaximized: () => Promise<boolean>;
+	/** 窗口置顶开关：返回切换后的状态 */
+	toggleAlwaysOnTop: () => Promise<boolean>;
+	isAlwaysOnTop: () => Promise<boolean>;
 	onMaximizedChange: (cb: (maximized: boolean) => void) => () => void;
 }
 
