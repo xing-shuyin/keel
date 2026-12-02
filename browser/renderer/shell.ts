@@ -266,8 +266,8 @@ pinBtn.type = "button";
 // Lucide 图钉：未置顶是空心斜倚，置顶后转正 + 实体填充（与 Web UI 的 WindowControls 同一套视觉）。
 const PIN_BODY =
 	"M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z";
-const pinBody = svgPath(PIN_BODY, "2.1", "round", "round");
-const pinNeedle = svgPath("M12 17v5", "2.1", "round", "round");
+const pinBody = svgPath(PIN_BODY, "2.4", "round", "round");
+const pinNeedle = svgPath("M12 17v5", "2.4", "round", "round");
 pinBtn.append(createSvg(13, 13, "0 0 24 24", [pinBody, pinNeedle]));
 function updatePinBtn(pinned: boolean): void {
 	pinBtn.classList.toggle("is-on", pinned);
