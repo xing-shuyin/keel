@@ -260,6 +260,35 @@ closeBtn.setAttribute("aria-label", t("closeWindow") || "关闭");
 closeBtn.append(createSvg(13, 13, "0 0 10 10", [svgPath("M1.5 1.5l7 7M8.5 1.5l-7 7", "0.85", "round")]));
 closeBtn.addEventListener("click", () => window.piDesktop?.window.close());
 
+// 窗口置顶：和 window 的 min/max/close 同一处——窗口能力归壳，不跟着 Agent 页的显隐走。
+const pinBtn = element("button", "pb-win-btn pb-win-pin");
+pinBtn.type = "button";
+// Lucide 图钉：未置顶是空心斜倚，置顶后转正 + 实体填充（与 Web UI 的 WindowControls 同一套视觉）。
+const PIN_BODY =
+	"M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z";
+const pinBody = svgPath(PIN_BODY, "2.1", "round", "round");
+const pinNeedle = svgPath("M12 17v5", "2.1", "round", "round");
+pinBtn.append(createSvg(13, 13, "0 0 24 24", [pinBody, pinNeedle]));
+function updatePinBtn(pinned: boolean): void {
+	pinBtn.classList.toggle("is-on", pinned);
+	pinBtn.setAttribute("aria-pressed", String(pinned));
+	pinBody.setAttribute("fill", pinned ? "currentColor" : "none");
+	const tip = pinned ? t("unpinWindow") || "取消置顶" : t("pinWindow") || "窗口置顶";
+	pinBtn.title = tip;
+	pinBtn.setAttribute("aria-label", tip);
+}
+updatePinBtn(false);
+void window.piDesktop?.window
+	.isAlwaysOnTop()
+	.then(updatePinBtn)
+	.catch(() => {});
+pinBtn.addEventListener("click", () => {
+	void window.piDesktop?.window
+		.toggleAlwaysOnTop()
+		.then(updatePinBtn)
+		.catch(() => {});
+});
+
 if (window.piDesktop?.platform === "darwin") {
 	document.body.classList.add("pb-mac");
 	controls.style.display = "none";
@@ -268,7 +297,7 @@ if (window.piDesktop?.platform === "darwin") {
 	});
 }
 
-controls.append(minBtn, maxBtn, closeBtn);
+controls.append(pinBtn, minBtn, maxBtn, closeBtn);
 
 // 扩展动作：Electron 不渲染 chrome.action 的图标/badge，electron-chrome-extensions 的
 // <browser-action-list> 把它们变成工具栏上真实的按钮（点击就是 Chrome 的 popup / onClicked）。

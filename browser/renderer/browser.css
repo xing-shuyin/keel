@@ -706,6 +706,22 @@ body.pb-mac:not(.pb-fullscreen) .pb-chrome-flush-left .pb-tab-row {
 	transform: scale(0.94);
 }
 
+/* 置顶：未置顶是斜侬的空心图钉，置顶后转正 + 实体填充 + 强调色底，切换有过渡 */
+.pb-window-controls .pb-win-btn.pb-win-pin svg {
+	transform: rotate(-32deg) scale(0.94);
+	transition:
+		transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+		color 150ms ease;
+}
+
+.pb-window-controls .pb-win-btn.pb-win-pin.is-on {
+	color: var(--pb-accent, #5b8cff);
+}
+
+.pb-window-controls .pb-win-btn.pb-win-pin.is-on svg {
+	transform: rotate(0deg) scale(1);
+}
+
 /* 扩展入口的「已启用」计数徽标（0 个时不显示）；按钮本身是定位参照 */
 .pb-tool-btn {
 	position: relative;

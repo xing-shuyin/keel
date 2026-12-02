@@ -58,6 +58,8 @@ declare global {
 				close(): void;
 				isMaximized(): Promise<boolean>;
 				onMaximizedChange(callback: (maximized: boolean) => void): (() => void) | void;
+				toggleAlwaysOnTop(): Promise<boolean>;
+				isAlwaysOnTop(): Promise<boolean>;
 				onFullScreenChange?(callback: (isFullScreen: boolean) => void): (() => void) | void;
 			};
 		};

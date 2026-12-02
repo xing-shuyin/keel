@@ -125,6 +125,7 @@
 		"build:desktop-runtime": "node scripts/build-desktop-runtime.mjs",
 		"verify:desktop-runtime": "node scripts/verify-desktop-runtime.mjs",
 		"desktop:dev": "npm run build:desktop && electron dist/desktop/main.js",
+		"desktop:dev:hot": "node scripts/desktop-dev-hot.mjs",
 		"desktop:check-changed": "node scripts/check-desktop-changed.mjs",
 		"desktop:dist": "node scripts/gen-shell-deps.mjs && npm run build:desktop && node scripts/run-electron-builder.mjs -c desktop/electron-builder.yml",
 		"desktop:msi": "node scripts/gen-shell-deps.mjs && npm run build:desktop && node scripts/run-electron-builder.mjs -c desktop/electron-builder.yml --win msi --publish never",
