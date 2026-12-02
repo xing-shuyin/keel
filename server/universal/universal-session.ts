@@ -64,7 +64,7 @@ import {
 } from "./drivers/claude-code.js";
 import { CodexDriver, probeCodex } from "./drivers/codex.js";
 import type { UniversalSessionStore } from "./session-store.js";
-import type { UniversalConversation } from "./universal-types.js";
+import type { UniversalConversation, UniversalConversationStats } from "./universal-types.js";
 import {
 	type ClientStateStore,
 	normalizePathKey,
@@ -959,6 +959,35 @@ export class UniversalSession implements DispatchSession {
 		return result.costUSD;
 	}
 
+	/** 对话统计的零值：新建对话 / 回合结束兜底 / 子代理会话共用这一个构造点。 */
+	private emptyStats(contextWindow = this.resolveCurrentModelContextWindow()): UniversalConversationStats {
+		return {
+			tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			cost: 0,
+			contextUsage: { tokens: null, contextWindow, percent: null },
+		};
+	}
+
+	private ensureStats(conv: UniversalConversation): UniversalConversationStats {
+		conv.stats ??= this.emptyStats();
+		return conv.stats;
+	}
+
+	/**
+	 * 上下文占用的唯一写法：引擎给「已用 / 窗口」，百分比只在这里算。
+	 * 回合结束（`finalizeTurn`）与回合进行中（`onUsageUpdate`）走同一支。
+	 */
+	private applyContextUsage(conv: UniversalConversation, tokens: number | null, contextWindow?: number): void {
+		this.noteRuntimeContextWindow(contextWindow);
+		const stats = this.ensureStats(conv);
+		const win = contextWindow ?? stats.contextUsage.contextWindow ?? this.resolveCurrentModelContextWindow();
+		stats.contextUsage = {
+			tokens,
+			contextWindow: win,
+			percent: tokens !== null && win > 0 ? Math.min(100, Math.round((tokens / win) * 100)) : null,
+		};
+	}
+
 	private resolveCurrentModelContextWindow(): number {
 		return this.resolveCurrentModelContextMeta().contextWindow;
 	}
@@ -983,11 +1012,7 @@ export class UniversalSession implements DispatchSession {
 			updatedAt: now,
 			messages: [],
 			isEphemeral: Boolean(ephemeral),
-			stats: {
-				tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-				cost: 0,
-				contextUsage: { tokens: null, contextWindow: this.resolveCurrentModelContextWindow(), percent: null },
-			},
+			stats: this.emptyStats(),
 		};
 	}
 
@@ -1627,6 +1652,16 @@ export class UniversalSession implements DispatchSession {
 				onTurnComplete: (meta) => {
 					this.finalizeTurn(turn, meta);
 				},
+				/**
+				 * 引擎在回合中途报的上下文占用（ACP `usage_update`）。`onTurnComplete` 要等
+				 * `session/prompt` 返回才到，一次长回合里底栏数字会一直冻在上一回合：手动
+				 * `/compact` 之后看起来「没生效」，实际只是没刷新（issue #1082）。
+				 */
+				onUsageUpdate: (usage) => {
+					if (usage.contextTokens === undefined) return;
+					this.applyContextUsage(conv, usage.contextTokens, usage.contextWindow);
+					this.scheduleThrottledSnapshot();
+				},
 				onPlanUpdate: (steps) => {
 					this.updatePlan(steps, undefined, conv.id);
 				},
@@ -1787,35 +1822,23 @@ export class UniversalSession implements DispatchSession {
 			turn.pendingToolResults = [];
 		}
 
-		if (!conv.stats) {
-			conv.stats = {
-				tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-				cost: 0,
-				contextUsage: { tokens: null, contextWindow: this.resolveCurrentModelContextWindow(), percent: null },
-			};
-		}
+		const stats = this.ensureStats(conv);
 
 		if (meta?.usage) {
 			const u = meta.usage;
-			conv.stats.tokens.input += u.inputTokens ?? 0;
-			conv.stats.tokens.output += u.outputTokens ?? 0;
-			conv.stats.tokens.cacheRead += u.cacheReadTokens ?? 0;
-			conv.stats.tokens.cacheWrite += u.cacheWriteTokens ?? 0;
-			conv.stats.tokens.total = conv.stats.tokens.input + conv.stats.tokens.output;
+			stats.tokens.input += u.inputTokens ?? 0;
+			stats.tokens.output += u.outputTokens ?? 0;
+			stats.tokens.cacheRead += u.cacheReadTokens ?? 0;
+			stats.tokens.cacheWrite += u.cacheWriteTokens ?? 0;
+			stats.tokens.total = stats.tokens.input + stats.tokens.output;
 
-			conv.stats.cost += this.settleTurnCost(conv, turn.driver, meta);
+			stats.cost += this.settleTurnCost(conv, turn.driver, meta);
 			const reportedWin = meta.contextWindow ?? u.contextWindow;
-			this.noteRuntimeContextWindow(reportedWin);
-			const win = reportedWin ?? this.resolveCurrentModelContextWindow();
 			const promptTokens = (u.inputTokens ?? 0) + (u.cacheReadTokens ?? 0) + (u.cacheWriteTokens ?? 0);
 			const turnOutput = u.outputTokens ?? 0;
 			const totalCtx = meta.contextTokens ?? u.contextTokens ?? (promptTokens > 0 ? promptTokens + turnOutput : null);
-
-			conv.stats.contextUsage = {
-				tokens: totalCtx,
-				contextWindow: win,
-				percent: totalCtx !== null && win > 0 ? Math.min(100, Math.round((totalCtx / win) * 100)) : null,
-			};
+			// 回合结束以最终值为准：回合中途的 `onUsageUpdate` 先上屏，这里覆盖一次。
+			this.applyContextUsage(conv, totalCtx, reportedWin);
 		}
 
 		if (typeof (turn.driver as any).getActiveSessionId === "function") {
@@ -4361,15 +4384,7 @@ export class UniversalSession implements DispatchSession {
 			subagentStreaming: !info.replaying,
 			subagentReadOnly: true,
 			subagentUnknown: Boolean(info.replaying),
-			stats: {
-				tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-				cost: 0,
-				contextUsage: {
-					tokens: null,
-					contextWindow: this.resolveCurrentModelContextWindow(),
-					percent: null,
-				},
-			},
+			stats: this.emptyStats(),
 		};
 		this.conversations.set(id, conv);
 		this.emitConversations();
@@ -4666,11 +4681,7 @@ export class UniversalSession implements DispatchSession {
 			subagentStreaming: true,
 			subagentTemplate: template,
 			subagentModel: effectiveModel,
-			stats: {
-				tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-				cost: 0,
-				contextUsage: { tokens: null, contextWindow: this.resolveCurrentModelContextWindow(), percent: null },
-			},
+			stats: this.emptyStats(),
 		};
 
 		this.conversations.set(convId, subConv);

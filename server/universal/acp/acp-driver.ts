@@ -925,6 +925,15 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 						contextUsed = update.used;
 					}
 					if (update.cost && typeof update.cost === "object") cost = update.cost as typeof cost;
+					// 回合进行中就推一次：`session/prompt` 要等到回合结束才返回，
+					// 手动 `/compact` 之后的回落值不能拖到那时才上屏（issue #1082）。
+					if (contextUsed !== undefined) {
+						sink.onUsageUpdate?.(
+							contextWindow !== undefined
+								? { contextTokens: contextUsed, contextWindow }
+								: { contextTokens: contextUsed },
+						);
+					}
 				} else if (kind === "available_commands_update" && Array.isArray(update.availableCommands)) {
 					this.nativeSlashCommands = update.availableCommands
 						.filter((command: any) => typeof command?.name === "string" && command.name.trim())

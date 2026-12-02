@@ -118,6 +118,16 @@ export interface AgentEventSink {
 
 	onTurnComplete(meta?: AgentTurnMeta): void;
 
+	/**
+	 * 回合**进行中**引擎自己上报的上下文占用（ACP `usage_update`）。
+	 *
+	 * `onTurnComplete` 只在回合结束时来一次 —— 一次长回合（十几个工具、几十分钟）里底栏
+	 * 上下文占用会一直停在上一回合的读数，用户没法判断手动 `/compact` 有没有生效
+	 * （issue #1082）。所以引擎一报就推一次，宿主只合并「已用 / 窗口」两个字段：
+	 * token 与成本仍在 `onTurnComplete` 结算，不走这条通道。
+	 */
+	onUsageUpdate?(usage: Pick<AgentTurnUsage, "contextTokens" | "contextWindow">): void;
+
 	/** The engine emitted a structured plan update (e.g. ACP `sessionUpdate: "plan"` / `"plan_update"`). */
 	onPlanUpdate?(steps: import("../protocol.js").PlanStep[]): void;
 

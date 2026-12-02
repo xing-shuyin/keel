@@ -37,6 +37,7 @@ function makeSink() {
 		onToolUpdate: vi.fn(),
 		onToolEnd: vi.fn(),
 		onTurnComplete: vi.fn(),
+		onUsageUpdate: vi.fn(),
 		onPlanUpdate: vi.fn(),
 		onError: vi.fn(),
 		onAskUserQuestions: vi.fn(),
@@ -184,6 +185,21 @@ describe("Agy ACP driver", () => {
 			},
 		});
 		expect(sink.onSessionStarted).toHaveBeenCalledWith("agy-session-1");
+	});
+
+	it("pushs the context occupancy to the host before the turn settles (issue #1082)", async () => {
+		const { makeDriver, sink } = setup();
+		const driver = makeDriver();
+		const done = driver.sendPrompt("hello", undefined, sink as unknown as AgentEventSink);
+		await vi.waitFor(() => expect(sink.onTurnComplete).toHaveBeenCalledOnce());
+		await done;
+
+		expect(sink.onUsageUpdate).toHaveBeenCalledWith({ contextTokens: 100, contextWindow: 200_000 });
+		// 关键在「先于回合结束」：`session/prompt` 要等整轮跑完才返回，
+		// 只在 `onTurnComplete` 里报就等于整个回合都不刷新。
+		expect(sink.onUsageUpdate.mock.invocationCallOrder[0]).toBeLessThan(
+			sink.onTurnComplete.mock.invocationCallOrder[0],
+		);
 	});
 
 	it("loads an existing session and passes native image content", async () => {

@@ -402,4 +402,72 @@ describe("通用 Agent 底座会话统计与底栏指标适配", () => {
 
 		session.dispose();
 	});
+
+	it("回合进行中的 usage_update 就刷新底栏上下文占用，不等到回合结束（issue #1082）", async () => {
+		// 不给 models.json 写 contextWindow：窗口应当由引擎上报（`usage_update.size`）学到，
+		// 这正是 agy 的现实（1M 窗口的模型在本地表里没有条目）。
+		writeFileSync(
+			join(testAgentDir, "models.json"),
+			JSON.stringify({ providers: { anthropic: { models: [{ id: "default" }] } } }),
+			"utf8",
+		);
+		const emitted: ServerMessage[] = [];
+		let capturedSink: any = null;
+		let finishTurn: (() => void) | undefined;
+		const mockDriver = {
+			id: "mock",
+			name: "Mock Driver",
+			createSession: async () => "sess-1",
+			resumeSession: async () => {},
+			getActiveSessionId: () => "sess-1",
+			// 回合迟迟不结束：这正是 #1082 的现场（一次长回合里底栏数字冻住）。
+			sendPrompt: (_prompt: string, _attach: any, sink: any) =>
+				new Promise<void>((resolve) => {
+					capturedSink = sink;
+					finishTurn = resolve;
+				}),
+			abort: async () => {},
+			dispose: () => {},
+		} as any;
+
+		const session = new UniversalSession({
+			clientId: "live-context-client",
+			cwd: process.cwd(),
+			agentDir: testAgentDir,
+			send: (msg) => emitted.push(msg),
+			store,
+			driver: mockDriver,
+		});
+
+		const turn = session.prompt("跑一个长任务");
+		await vi.waitFor(() => expect(capturedSink).not.toBeNull());
+		// 回合中途出的是增量帧（基线已在），所以两种帧都要认。
+		const latestStats = () => {
+			const frames = emitted.filter(
+				(m): m is Extract<ServerMessage, { type: "snapshot" | "snapshot_delta" }> =>
+					m.type === "snapshot" || m.type === "snapshot_delta",
+			);
+			return frames.pop()!.state.stats!;
+		};
+		const usageNow = () => latestStats().contextUsage;
+
+		capturedSink.onUsageUpdate({ contextTokens: 350_242, contextWindow: 1_048_576 });
+		// 节流窗口 60ms：既不阻塞回合，也能在同一回合内上屏。
+		await vi.waitFor(() => expect(usageNow().tokens).toBe(350_242));
+		expect(usageNow()).toMatchObject({ contextWindow: 1_048_576, percent: 33 });
+
+		// 引擎报出压缩后的读数 → 同一个回合内立刻回落
+		capturedSink.onUsageUpdate({ contextTokens: 12_000, contextWindow: 1_048_576 });
+		await vi.waitFor(() => expect(usageNow().tokens).toBe(12_000));
+		expect(usageNow().percent).toBe(1);
+
+		// 回合结束时以最终值为准
+		finishTurn?.();
+		capturedSink.onTurnComplete({ usage: { inputTokens: 1_000, outputTokens: 100, contextTokens: 12_500 } });
+		await turn;
+		expect(usageNow()).toMatchObject({ tokens: 12_500, percent: 1 });
+		expect(latestStats().tokens.input).toBe(1_000);
+
+		session.dispose();
+	});
 });
