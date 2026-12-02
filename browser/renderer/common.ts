@@ -58,8 +58,9 @@ declare global {
 				close(): void;
 				isMaximized(): Promise<boolean>;
 				onMaximizedChange(callback: (maximized: boolean) => void): (() => void) | void;
-				toggleAlwaysOnTop(): Promise<boolean>;
-				isAlwaysOnTop(): Promise<boolean>;
+				/** 置顶 IPC：壳比前端旧时可能没有，调用方必须先探测（与 web/src/desktop.ts 同一约定）。 */
+				toggleAlwaysOnTop?(): Promise<boolean>;
+				isAlwaysOnTop?(): Promise<boolean>;
 				onFullScreenChange?(callback: (isFullScreen: boolean) => void): (() => void) | void;
 			};
 		};

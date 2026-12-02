@@ -48,6 +48,9 @@ document.body.classList.add("pb-shell");
 enableCrxDropTarget();
 let state: BrowserState | undefined;
 let settings: Settings = {};
+// 壳与内核前端各自独立更新：preload 可能缺置顶 IPC（极端时整个 window 桥都不在）。
+// 一律按能力探测调用——模块顶层抛 TypeError 会让整块壳窗框（标签栏 / 工具栏 / 按钮）都不渲染。
+const desktopWindow = window.piDesktop?.window;
 let searchOpen = false;
 
 async function browserAction(
@@ -109,7 +112,7 @@ const retryBtn = button(t("kernelMissingRetry"), () => void runRepair("kernel.re
  * 退出出口：Agent 模式下壳的 chrome 整条隐藏，窗口按钮由内核界面的标题栏提供；
  * 内核界面起不来时那些按钮就一个都不存在了，所以失败态必须自带一个能关窗的按钮。
  */
-const exitBtn = button(t("bootExit"), () => window.piDesktop?.window.close());
+const exitBtn = button(t("bootExit"), () => desktopWindow?.close?.());
 installKernelBtn.classList.add("pb-boot-action");
 installNodeBtn.classList.add("pb-boot-action");
 retryBtn.classList.add("pb-boot-action");
@@ -228,7 +231,7 @@ minBtn.title = t("minimize") || "最小化";
 minBtn.setAttribute("aria-label", t("minimize") || "最小化");
 // 10 单位画布按 13px 显示（见 .pb-chrome-row 的 --pb-ctl-icon），描边按比例调到 ~1.1px
 minBtn.append(createSvg(13, 13, "0 0 10 10", [svgPath("M1 5.5h8", "0.85")]));
-minBtn.addEventListener("click", () => window.piDesktop?.window.minimize());
+minBtn.addEventListener("click", () => desktopWindow?.minimize?.());
 
 const maxBtn = element("button", "pb-win-btn pb-win-max");
 maxBtn.type = "button";
@@ -246,19 +249,24 @@ function updateMaxBtn(maximized: boolean): void {
 	maxBtn.setAttribute("aria-label", tip);
 }
 updateMaxBtn(false);
-void window.piDesktop?.window
-	.isMaximized()
+void desktopWindow
+	?.isMaximized?.()
 	.then(updateMaxBtn)
 	.catch(() => {});
-window.piDesktop?.window.onMaximizedChange?.(updateMaxBtn);
-maxBtn.addEventListener("click", () => window.piDesktop?.window.toggleMaximize());
+desktopWindow?.onMaximizedChange?.(updateMaxBtn);
+maxBtn.addEventListener("click", () => desktopWindow?.toggleMaximize?.());
 
 const closeBtn = element("button", "pb-win-btn pb-win-close");
 closeBtn.type = "button";
 closeBtn.title = t("closeWindow") || "关闭";
 closeBtn.setAttribute("aria-label", t("closeWindow") || "关闭");
 closeBtn.append(createSvg(13, 13, "0 0 10 10", [svgPath("M1.5 1.5l7 7M8.5 1.5l-7 7", "0.85", "round")]));
-closeBtn.addEventListener("click", () => window.piDesktop?.window.close());
+closeBtn.addEventListener("click", () => desktopWindow?.close?.());
+
+// 老壳（preload 早于这颗按钮）没有置顶 IPC：按能力探测，缺就只是不渲染这颗按钮，
+// 最小化 / 最大化 / 关闭照常可用。
+const pinSupported =
+	typeof desktopWindow?.toggleAlwaysOnTop === "function" && typeof desktopWindow?.isAlwaysOnTop === "function";
 
 // 窗口置顶：和 window 的 min/max/close 同一处——窗口能力归壳，不跟着 Agent 页的显隐走。
 const pinBtn = element("button", "pb-win-btn pb-win-pin");
@@ -278,13 +286,13 @@ function updatePinBtn(pinned: boolean): void {
 	pinBtn.setAttribute("aria-label", tip);
 }
 updatePinBtn(false);
-void window.piDesktop?.window
-	.isAlwaysOnTop()
+void desktopWindow
+	?.isAlwaysOnTop?.()
 	.then(updatePinBtn)
 	.catch(() => {});
 pinBtn.addEventListener("click", () => {
-	void window.piDesktop?.window
-		.toggleAlwaysOnTop()
+	void desktopWindow
+		?.toggleAlwaysOnTop?.()
 		.then(updatePinBtn)
 		.catch(() => {});
 });
@@ -292,12 +300,12 @@ pinBtn.addEventListener("click", () => {
 if (window.piDesktop?.platform === "darwin") {
 	document.body.classList.add("pb-mac");
 	controls.style.display = "none";
-	window.piDesktop.window.onFullScreenChange?.((isFullScreen: boolean) => {
+	desktopWindow?.onFullScreenChange?.((isFullScreen: boolean) => {
 		document.body.classList.toggle("pb-fullscreen", isFullScreen);
 	});
 }
 
-controls.append(pinBtn, minBtn, maxBtn, closeBtn);
+controls.append(...(pinSupported ? [pinBtn] : []), minBtn, maxBtn, closeBtn);
 
 // 扩展动作：Electron 不渲染 chrome.action 的图标/badge，electron-chrome-extensions 的
 // <browser-action-list> 把它们变成工具栏上真实的按钮（点击就是 Chrome 的 popup / onClicked）。
