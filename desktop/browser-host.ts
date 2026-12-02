@@ -126,6 +126,11 @@ const text = (value: unknown): string => (typeof value === "string" ? value : ""
 
 /** 引用选段的上限：再长就不是「引用」而是「搬正文」了，剩下的让 Agent 自己去页面读。 */
 const QUOTE_MAX_CHARS = 6000;
+/** 缩放档位（zoomLevel）：与 Chromium 菜单角色的 0.5 步长一致，两端限在 0.5x–3x 附近。 */
+const ZOOM_LEVEL_MIN = -2;
+const ZOOM_LEVEL_MAX = 6;
+const clampZoomLevel = (level: number): number =>
+	Math.min(ZOOM_LEVEL_MAX, Math.max(ZOOM_LEVEL_MIN, Number(level.toFixed(2))));
 
 /**
  * 页面级动作的脚本：翻译开关必须在站点自己的文档里点（`translate.js` 注入的 `__PI_TRANSLATE__`），
@@ -1242,6 +1247,24 @@ export class DesktopBrowserHost {
 			const key = input.key.toLowerCase();
 			if (contents === this.agent?.webContents && this.forwardAgentShortcut(input)) {
 				event.preventDefault();
+				return;
+			}
+			// 缩放：Chromium 隐藏菜单的放大加速键（CmdOrCtrl+Plus）在美式键盘上匹配不到主行
+			// Ctrl+=（那个 + 本身就是 Shift+=），于是 Ctrl+- 能用、Ctrl+= 失灵。这里在
+			// 「发键的那个 webContents」上单点接管，键位与浏览器一致。
+			if (key === "=" || key === "+" || key === "add") {
+				event.preventDefault();
+				contents.setZoomLevel(clampZoomLevel(contents.getZoomLevel() + 0.5));
+				return;
+			}
+			if (key === "-" || key === "_" || key === "subtract") {
+				event.preventDefault();
+				contents.setZoomLevel(clampZoomLevel(contents.getZoomLevel() - 0.5));
+				return;
+			}
+			if (key === "0" && !input.shift) {
+				event.preventDefault();
+				contents.setZoomLevel(0);
 				return;
 			}
 			if (key === "l" || key === "k") {
