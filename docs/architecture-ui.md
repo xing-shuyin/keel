@@ -67,7 +67,7 @@ React + Capacitor 手机客户端、Hub 账号隔离推送与设备切换见 [`m
 
 - **时间只认真实对话**：`promote`（默认）只在真的发消息时调用（pi `ClientSession.prompt`、`dsh` 与 `universal` 的 `prompt`），刷新该项目 `lastUsed` 并推 `projects`。浏览/切换/恢复（`set_cwd`、`switchConversation`、打开历史对话、连接时恢复 `lastCwd`）一律 `{ promote: false }`：只写 `lastCwd`、清 tombstone，未登记的补一条 `lastUsed: 0`，不动时间；`withCurrentCwd()` 也不再给当前项目打时间戳。否则「只是点开看看」会把项目顶到最新，下次加载顺序就变了。
 - **磁盘 mtime 不参与排序**：`mergeDiscoveredProjects()`（扫盘发现历史里才有的项目）只登记**没登记过**的项目，用其磁盘 mtime 当初始排序值；已登记项目的 `lastUsed` 一概不改写。会话文件的 mtime 会被流式输出、持久化、压缩、打开重写刷新，拿它顶 `lastUsed` 就等于「切到别的项目的对话」会把那个项目顶到最上面（跨项目切换对话会 `invalidateProjectsCache()` 触发一次扫盘，症状因此表现为「有时切对话项目顺序就变了」）。回归：`tests/unit/client-state-recent-projects.test.ts`。
-- **客户端两种模式**（localStorage）：自动模式（默认）按 `lastUsed` 降序，`lastUsed === 0`（从没对话过）回退到「本浏览器首次出现时间」，所以新添加的项目天然在最上方；手动模式（设置「项目顺序全靠手动」）只认持久化的拖拽/添加顺序，新出现的项目置顶，聊天不再重排。拖拽或 Alt+↑/↓ 会自动切到手动模式。切模式不跳变：自动模式持续把当前顺序镜像进存储，手动模式直接接手眼前排列。
+- **客户端两种模式**（localStorage）：自动模式（默认）按 `lastUsed` 降序，`lastUsed === 0`（从没对话过）回退到「本浏览器首次出现时间」，所以新添加的项目天然在最上方；手动模式（设置「项目顺序全靠手动」）只认持久化的拖拽/添加顺序，新出现的项目置顶，聊天不再重排。拖拽或 Alt+↑/↓ 会自动切到手动模式。切模式不跳变：自动模式持续把当前顺序镜像进存储，手动模式直接接手眼前排列。**写盘时机**：自动模式的镜像只在项目列表非空时写；手动模式的派生顺序一律不写盘，只认用户动作（拖拽 / Alt+↑↓）。渲染派生顺序的输入在刷新瞬间是残缺视图（`projects` 还没推过来，只剩 `currentCwd` 与会话快照里的项目），把派生值写回去就等于把拖好的顺序改写成残缺集合（症状：刷新后手动排序没了）。回归：`tests/unit/left-panel-stage-d.test.ts` 的「刷新后手动顺序不被过渡视图覆盖」。
 - 项目行右侧时间只在 `lastUsed > 0` 时显示；验证：`tests/unit/left-panel-stage-d.test.ts`、`tests/unit/left-panel-actions.test.ts`、`tests/unit/left-panel-open-conv-order.test.ts`、`tests/unit/client-state-recent-projects.test.ts`。相邻项目节点之间使用主题边框色分隔线与间距，分隔范围覆盖整个会话子树。
 
 「运行中对话」（`conversations`）和「历史会话」（`sessions`）是两个通道，但常常指向同一批会话，左栏必须把它们认成同一条，否则同一条会话会渲染成两行。分工：**行归属由引擎裁定、身份由客户端归一**。

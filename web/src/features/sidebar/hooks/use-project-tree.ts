@@ -104,10 +104,22 @@ export function useProjectTree({
 		} else {
 			ordered = [...deduplicatedProjects].sort((a, b) => sortKey(b) - sortKey(a) || keyOf(a).localeCompare(keyOf(b)));
 		}
-		saveProjectOrder(ordered.map(keyOf));
 		return ordered;
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [deduplicatedProjects, projectOrderManual, projectOrderVersion]);
+
+	/**
+	 * 自动模式：把当前顺序镜像进存储，切到手动模式时直接接手。
+	 * 手动模式**一律不写盘**：派生顺序的输入可能是刷新瞬间的残缺视图（`projects` 还没推过来，
+	 * 只有 `currentCwd`/会话快照里的项目），写回去就等于把用户拖好的顺序改写成残缺集合。
+	 * 手动顺序只认用户动作（拖拽 / Alt+↑↓），见 `moveProject`。
+	 */
+	useEffect(() => {
+		if (projectOrderManual) return;
+		const keys = stableProjects.map((p) => normalizeSessionPathKey(p.path));
+		if (keys.length === 0) return;
+		saveProjectOrder(keys);
+	}, [stableProjects, projectOrderManual]);
 
 	const moveProject = useCallback(
 		(fromPath: string, toPath: string, after: boolean) => {

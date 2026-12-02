@@ -23,9 +23,9 @@ let container: HTMLDivElement;
 let sent: unknown[] = [];
 let baseProps: Record<string, unknown> = {};
 
-function stubStorage() {
+function stubStorage(seed: Record<string, string> = {}) {
 	sessionStorage.clear();
-	const store = new Map<string, string>();
+	const store = new Map<string, string>(Object.entries(seed));
 	vi.stubGlobal("localStorage", {
 		getItem: (k: string) => store.get(k) ?? null,
 		setItem: (k: string, v: string) => void store.set(k, v),
@@ -49,8 +49,8 @@ function render(overrides: Record<string, unknown> = {}) {
 	});
 }
 
-function mount(overrides: Record<string, unknown> = {}) {
-	stubStorage();
+function mount(overrides: Record<string, unknown> = {}, seed: Record<string, string> = {}) {
+	stubStorage(seed);
 	container = document.createElement("div");
 	document.body.appendChild(container);
 	root = createRoot(container);
@@ -183,6 +183,36 @@ describe("项目排序", () => {
 			],
 		});
 		expect(projectOrder()).toEqual(["/w/new", "/w/b", "/w/c", "/w/a"]);
+	});
+
+	it("刷新后手动顺序不被「项目列表还没到」的过渡视图覆盖", () => {
+		setAppGlobals({ cwd: "/w/b", ready: true, status: "open", workspaceRoots: [] });
+		const seeded = {
+			"pi-web-ui:project-order-manual": "1",
+			"pi-web-ui:lp-project-order": JSON.stringify({
+				order: ["/w/c", "/w/b", "/w/a"],
+				firstSeen: { "/w/a": 1, "/w/b": 2, "/w/c": 3 },
+			}),
+		};
+		// 刷新瞬间：会话快照还没回来，projects 也还没推过来
+		mount({ projects: [] }, seeded);
+		// 此刻只认得当前项目：这就是那份会把手动顺序写成残缺集合的过渡视图
+		expect(projectOrder()).toEqual(["/w/b"]);
+		expect(
+			(JSON.parse(localStorage.getItem("pi-web-ui:lp-project-order") ?? "{}") as { order?: string[] }).order,
+		).toEqual(["/w/c", "/w/b", "/w/a"]);
+		// 服务端 projects 消息到达（时间序，与手动顺序不同）
+		render({
+			projects: [
+				{ path: "/w/a", lastUsed: 9999 },
+				{ path: "/w/b", lastUsed: 5 },
+				{ path: "/w/c", lastUsed: 1 },
+			],
+		});
+		expect(projectOrder()).toEqual(["/w/c", "/w/b", "/w/a"]);
+		// 写盘的手动顺序必须原样保留，不能被过渡视图改成残缺集合
+		const persisted = JSON.parse(localStorage.getItem("pi-web-ui:lp-project-order") ?? "{}") as { order?: string[] };
+		expect(persisted.order).toEqual(["/w/c", "/w/b", "/w/a"]);
 	});
 
 	it("Alt+↓ / Alt+↑ 在项目头上调整顺序", () => {

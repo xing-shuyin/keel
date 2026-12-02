@@ -81,8 +81,13 @@ export function loadProjectOrder(): string[] {
 	return readOrderState().order;
 }
 
-/** 只在顺序真的变化时写盘（自动模式每次重排都会调用）。 */
+/**
+ * 只在顺序真的变化时写盘（自动模式的镜像 / 用户拖拽后的手动顺序）。
+ * 空数组不写：那是「这一帧还没拿到项目列表」的过渡态，写进去会把已记住的顺序彻底抹掉
+ * （残留的旧键在读取侧会按项目是否存在自然过滤，留旧键是安全的）。
+ */
 export function saveProjectOrder(order: readonly string[]): void {
+	if (order.length === 0) return;
 	const current = readOrderState();
 	if (current.order.length === order.length && current.order.every((key, i) => key === order[i])) return;
 	writeOrderState({ ...current, firstSeen: current.firstSeen, order: [...order] });
