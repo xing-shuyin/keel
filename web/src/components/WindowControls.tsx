@@ -15,7 +15,9 @@ export function WindowControls() {
 		if (!bridge) return;
 
 		void bridge.isMaximized().then(setIsMaximized);
-		void bridge.isAlwaysOnTop().then(setAlwaysOnTop);
+		// 壳比前端旧时这两个方法不存在（壳与前端的更新节奏相互独立）：
+		// 探测不到就不亮这颗按钮，也不要让整个界面跟着抛错。
+		if (bridge.isAlwaysOnTop) void bridge.isAlwaysOnTop().then(setAlwaysOnTop);
 
 		const cleanup = bridge.onMaximizedChange((max) => {
 			setIsMaximized(max);
@@ -54,32 +56,36 @@ export function WindowControls() {
 
 	const bridge = getDesktopWindowBridge();
 	if (!bridge) return null;
+	// 能力探测而不是版本判断：老壳没有置顶 IPC，就只是少一颗按钮，界面照常可用。
+	const pinSupported = typeof bridge.toggleAlwaysOnTop === "function" && typeof bridge.isAlwaysOnTop === "function";
 
 	return (
 		<div className="window-controls" aria-label={t("windowControls")}>
-			<button
-				type="button"
-				className={`win-ctrl-btn win-ctrl-pin${alwaysOnTop ? " is-on" : ""}`}
-				onClick={() =>
-					void bridge.toggleAlwaysOnTop().then((pinned) => {
-						setAlwaysOnTop(pinned);
-					})
-				}
-				title={alwaysOnTop ? t("windowUnpin") : t("windowPin")}
-				aria-label={alwaysOnTop ? t("windowUnpin") : t("windowPin")}
-				aria-pressed={alwaysOnTop}
-			>
-				<svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-					<path
-						d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"
-						stroke="currentColor"
-						strokeWidth="2.2"
-						strokeLinejoin="round"
-						fill={alwaysOnTop ? "currentColor" : "none"}
-					/>
-					<path d="M12 17v5" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
-				</svg>
-			</button>
+			{pinSupported && (
+				<button
+					type="button"
+					className={`win-ctrl-btn win-ctrl-pin${alwaysOnTop ? " is-on" : ""}`}
+					onClick={() =>
+						void bridge.toggleAlwaysOnTop?.().then((pinned) => {
+							setAlwaysOnTop(pinned);
+						})
+					}
+					title={alwaysOnTop ? t("windowUnpin") : t("windowPin")}
+					aria-label={alwaysOnTop ? t("windowUnpin") : t("windowPin")}
+					aria-pressed={alwaysOnTop}
+				>
+					<svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+						<path
+							d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"
+							stroke="currentColor"
+							strokeWidth="2.2"
+							strokeLinejoin="round"
+							fill={alwaysOnTop ? "currentColor" : "none"}
+						/>
+						<path d="M12 17v5" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+					</svg>
+				</button>
+			)}
 			<button
 				type="button"
 				className="win-ctrl-btn"
