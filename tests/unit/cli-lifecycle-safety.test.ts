@@ -23,7 +23,10 @@ function processCheck({
 		WIN_SERVICE_IMAGE_RE: /^(powershell|pwsh|node)\.exe$/i,
 		winPidImageName: () => image,
 		winPidCommandLine: () => commandLine,
-		winPs1Path: (value: string) => `C:/Users/test/AppData/Roaming/pi-web-ui/${value}.ps1`,
+		winServiceScriptPaths: (value: string) => [
+			`C:\\Users\\test\\AppData\\Roaming\\pi-web-ui\\${value}.ps1`,
+			`C:\\Users\\test\\AppData\\Roaming\\pi-web-ui\\${value}-shortcut.ps1`,
+		],
 	}) as boolean;
 }
 
@@ -42,17 +45,56 @@ describe("CLI lifecycle safety", () => {
 		expect(
 			processCheck({
 				image: "powershell.exe",
-				commandLine: "powershell -File C:/Users/test/AppData/Roaming/pi-web-ui/custom.ps1",
+				commandLine: 'powershell -File "C:\\Users\\test\\AppData\\Roaming\\pi-web-ui\\custom.ps1"',
 				name: "custom",
 			}),
 		).toBe(true);
 		expect(
 			processCheck({
 				image: "powershell.exe",
-				commandLine: "powershell -File C:/Users/test/AppData/Roaming/pi-web-ui/custom.ps1",
+				commandLine: 'powershell -File "C:\\Users\\test\\AppData\\Roaming\\pi-web-ui\\custom.ps1"',
 				name: "other",
 			}),
 		).toBe(false);
+	});
+
+	it("recognizes the desktop-shortcut shell that wrote the pid file (issue #1078)", () => {
+		// 快捷方式那份脚本叫 `<name>-shortcut.ps1`，字符串上并不包含 `<name>.ps1`；
+		// 只认后者时 `keel stop` 会打印「无法核实 PID」并跳过强杀。
+		expect(
+			processCheck({
+				image: "pwsh.exe",
+				commandLine:
+					'"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "C:\\Users\\test\\AppData\\Roaming\\pi-web-ui\\pi-web-ui-shortcut.ps1"',
+				name: "pi-web-ui",
+			}),
+		).toBe(true);
+		expect(
+			processCheck({
+				image: "pwsh.exe",
+				commandLine: '-File "C:\\Users\\test\\AppData\\Roaming\\pi-web-ui\\other-shortcut.ps1"',
+				name: "pi-web-ui",
+			}),
+		).toBe(false);
+	});
+
+	it("stops both launch shells as stray watchdogs, using the same script list", () => {
+		const calls: string[][] = [];
+		runInNewContext(`${functionSource("stopStrayWindowsWatchdogs")}\nstopStrayWindowsWatchdogs("pi-web-ui")`, {
+			psQuote: (value: string) => `'${value.replace(/'/g, "''")}'`,
+			winServiceScriptPaths: (name: string) => [`C:\\svc\\${name}.ps1`, `C:\\svc\\${name}-shortcut.ps1`],
+			winPowershell: () => "pwsh.exe",
+			spawnSync: (cmd: string, args: string[]) => {
+				calls.push([cmd, ...args]);
+				return { status: 0, stdout: "" };
+			},
+			Number,
+			run: () => undefined,
+		});
+		const script = calls[0]?.join(" ") ?? "";
+		expect(script).toContain("C:\\svc\\pi-web-ui.ps1");
+		expect(script).toContain("C:\\svc\\pi-web-ui-shortcut.ps1");
+		expect(script).toContain(" -or ");
 	});
 
 	it.each(["abc", "0", "65536", "12.5"])("rejects invalid lifecycle port %s", (port) => {

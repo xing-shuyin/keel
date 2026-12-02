@@ -725,6 +725,19 @@ function winShortcutPs1Path(name) {
 	return join(winServiceDir(), `${name}-shortcut.ps1`);
 }
 
+/**
+ * 一个服务名下**所有**会写 pid 文件的启动脚本：`server install` 的看门狗（`<name>.ps1`）与
+ * 桌面快捷方式的外壳（`<name>-shortcut.ps1`）。
+ *
+ * 两处都写的是**外壳自己的** `$PID`（见 `buildWinStartPs1` / `buildWinShortcutPs1`），所以要判断
+ * 「某个 pid 是不是本服务的」就必须认这两份脚本。以前只认 `winPs1Path(name)`，而
+ * `pi-web-ui-shortcut.ps1` 并不包含 `pi-web-ui.ps1` 这段字符串，快捷方式拉起的服务永远判成
+ * 「无法核实」→ `keel stop` 跳过强杀，只能靠端口猜（issue #1078）。
+ */
+function winServiceScriptPaths(name) {
+	return [winPs1Path(name), winShortcutPs1Path(name)];
+}
+
 function winShortcutVbsPath(name) {
 	return join(winServiceDir(), `${name}-shortcut.vbs`);
 }
@@ -1137,7 +1150,8 @@ function isWinServiceProcess(pid, name) {
 	if (image === null || !WIN_SERVICE_IMAGE_RE.test(image)) return false;
 	const commandLine = winPidCommandLine(pid);
 	if (!commandLine) return false;
-	return commandLine.includes(SERVER_ENTRY) || (name !== undefined && commandLine.includes(winPs1Path(name)));
+	if (commandLine.includes(SERVER_ENTRY)) return true;
+	return name !== undefined && winServiceScriptPaths(name).some((script) => commandLine.includes(script));
 }
 
 /**
@@ -1180,14 +1194,18 @@ function stopKernelHoldingDataDir(dataDir) {
 	}
 }
 
-/** 停掉遗留的看门狗：pid 文件丢了也要能停（按 ps1 路径匹配命令行，连子树一起杀）。 */
+/**
+ * 停掉遗留的看门狗：pid 文件丢了也要能停（按本服务的启动脚本匹配命令行，连子树一起杀）。
+ * 判据与 `isWinServiceProcess` 同源（`winServiceScriptPaths`）：快捷方式的外壳也是本服务的一份，
+ * 漏掉它 `stop` 之后 `restart` 会让两份外壳抢同一份数据目录。
+ */
 function stopStrayWindowsWatchdogs(name) {
-	const ps1 = winPs1Path(name);
+	const where = winServiceScriptPaths(name)
+		.map((script) => `$_.CommandLine -like ${psQuote(`*${script}*`)}`)
+		.join(" -or ");
 	const script = [
 		"$ErrorActionPreference='SilentlyContinue'",
-		`Get-CimInstance Win32_Process -Filter "Name='powershell.exe' or Name='pwsh.exe'" | Where-Object { $_.CommandLine -like ${psQuote(
-			`*${ps1}*`,
-		)} } | ForEach-Object { $_.ProcessId }`,
+		`Get-CimInstance Win32_Process -Filter "Name='powershell.exe' or Name='pwsh.exe'" | Where-Object { ${where} } | ForEach-Object { $_.ProcessId }`,
 	].join("\n");
 	const res = spawnSync(
 		winPowershell(),
@@ -1637,7 +1655,15 @@ function uninstallWindows(opts) {
 		run("schtasks", ["/Delete", "/TN", name, "/F"], { ignoreError: true });
 	}
 	stopWinInstance(name);
-	for (const f of [winCmdPath(name), winPs1Path(name), winVbsPath(name), winTaskXmlPath(name)]) {
+	for (const f of [
+		winCmdPath(name),
+		winPs1Path(name),
+		winVbsPath(name),
+		winTaskXmlPath(name),
+		winShortcutPs1Path(name),
+		winShortcutVbsPath(name),
+		winPidFilePath(name),
+	]) {
 		if (existsSync(f)) rmSync(f);
 	}
 	removeShortcut(name);
