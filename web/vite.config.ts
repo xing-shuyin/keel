@@ -9,6 +9,13 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 
 const buildId = process.env.KEEL_BUILD_ID ?? new Date().toISOString().replace(/[-:.]/g, "").slice(0, 14);
 
+/**
+ * dev 时 /api、/ws 代理到哪个内核。默认 8788（`npm run dev` 自带的那条），但一个数据目录只允许
+ * 一个内核：如果本机已经有一条内核在跑（比如 8787 的前台 dev），dev 前端就该直连它，而不是再拉
+ * 第二条（会因实例锁起不来）。用 KEEL_DEV_PROXY_TARGET 覆盖。
+ */
+const PROXY_TARGET = process.env.KEEL_DEV_PROXY_TARGET ?? "http://localhost:8788";
+
 function swBuildIdPlugin(id: string) {
 	return {
 		name: "sw-build-id",
@@ -58,13 +65,13 @@ export default defineConfig({
 	server: {
 		port: 5173,
 		proxy: {
-			"/api": "http://localhost:8788",
-			"/themes": "http://localhost:8788",
-			"/plugins": "http://localhost:8788",
-			"/plugins-api": "http://localhost:8788",
-			"/plugins-shared": "http://localhost:8788",
+			"/api": PROXY_TARGET,
+			"/themes": PROXY_TARGET,
+			"/plugins": PROXY_TARGET,
+			"/plugins-api": PROXY_TARGET,
+			"/plugins-shared": PROXY_TARGET,
 			"/ws": {
-				target: "ws://localhost:8788",
+				target: PROXY_TARGET.replace(/^http/, "ws"),
 				ws: true,
 				configure(proxy) {
 					proxy.on("error", (_err, _req, socket) => {
