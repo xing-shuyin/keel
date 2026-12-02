@@ -8,7 +8,7 @@
  *
  * 顺序：壳产物是否过期 → 起 dev 栈（8788 + 5173，已在跑就复用）→ 把壳指向 Vite → 起 Electron。
  */
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { homedir } from "node:os";
@@ -45,13 +45,48 @@ function newestMtime(dirs, extensions) {
 	return newest;
 }
 
-/** 壳产物比源码旧才重编译：`browser/renderer` 的产物落在 dist/browser/renderer。 */
+const STAMP_FILE = join(ROOT, "node_modules", ".keel-desktop-build-stamp");
+
+/** 当前 HEAD：切分支会改内容但未必让 mtime 更新得更晚（比如切回旧提交），必须记下来比对。 */
+function currentHead() {
+	const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf-8" });
+	return head.status === 0 ? head.stdout.trim() : "";
+}
+
+/**
+ * 壳产物要不要重编译。两个判据缺一不可：
+ * - 源码 mtime 比产物新（改了文件）；
+ * - 或 HEAD 与上次编译时不同（切了分支 / 拉了新代码）——这一条是补上「壳比前端旧」的坑：
+ *   preload 缺少前端调用的新方法时，界面会在 mount 阶段直接抛错。
+ */
 function desktopBuildStale() {
 	const outputs = ["dist/desktop/main.js", "dist/desktop/preload.cjs"];
 	if (outputs.some((file) => !existsSync(join(ROOT, file)))) return true;
+	const head = currentHead();
+	if (head) {
+		let stamped = "";
+		try {
+			stamped = readFileSync(STAMP_FILE, "utf-8").trim();
+		} catch {}
+		if (stamped !== head) return true;
+	}
 	const oldest = Math.min(...outputs.map((file) => statSync(join(ROOT, file)).mtimeMs - 1500));
 	const sources = newestMtime(["desktop", "browser"], [".ts", ".tsx", ".cts", ".css", ".js", ".html"]);
 	return sources > oldest;
+}
+
+/** 编译成功才落印章：中途失败下次仍会重建。 */
+function stampBuild() {
+	const head = currentHead();
+	if (!head) return;
+	try {
+		writeFileSync(
+			STAMP_FILE,
+			`${head}
+`,
+			"utf-8",
+		);
+	} catch {}
 }
 
 function run(command, args) {
@@ -182,8 +217,9 @@ function electronBinary() {
 
 const stale = desktopBuildStale();
 if (stale) {
-	log("壳源码有更新，重新编译 desktop/ + browser/（前端不动）");
+	log("壳产物过期（源码改动或换了提交），重新编译 desktop/ + browser/");
 	await run("npm", ["run", "build:desktop"]);
+	stampBuild();
 } else {
 	log("壳产物是最新的，跳过编译");
 }
