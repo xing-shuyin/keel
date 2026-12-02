@@ -88,6 +88,32 @@ describe("工具桥接的宿主工具清单", () => {
 		expect(universal).not.toContain("mcpManage:");
 	});
 
+	it("派单（delegate_task）只在传了宿主子代理端口时挂载（issue #1079）", () => {
+		const storeDir = mkdtempSync(join(tmpdir(), "piweb-bridge-subagents-"));
+		try {
+			const base = {
+				cwd: storeDir,
+				ownerId: "client-1",
+				conversationId: "conv-1",
+				getLang: () => "zh" as const,
+				pageCall: async () => ({ ok: false as const, error: "no page" }),
+			};
+			expect(buildKeelHostTools(base).map((t) => t.name)).not.toContain("delegate_task");
+			const host = {
+				spawnSubagent: async () => "subconv-1",
+				listTemplates: () => [],
+				lang: () => "zh" as const,
+			};
+			const names = buildKeelHostTools({ ...base, subagents: host as never }).map((t) => t.name);
+			expect(names).toContain("delegate_task");
+			// 非标准引擎的会话必须真的把它接进来（漏接 = AI 看不到派单入口）。
+			const universal = readFileSync(join(__dirname, "../..", "server/universal/universal-session.ts"), "utf8");
+			expect(universal).toContain("subagents: this.subagentHost");
+		} finally {
+			rmSync(storeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+		}
+	});
+
 	it("传了宿主能力才装工具，没传不留空壳", () => {
 		const storeDir = mkdtempSync(join(tmpdir(), "piweb-bridge-host-"));
 		try {

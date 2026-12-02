@@ -129,7 +129,6 @@ const NOT_MOUNTED: Record<string, string> = {
 	makeEditToolDefinition: "edit 走 SDK 内置",
 	makeAskUserQuestionTool: "内核适配器 createAskQuestionTool 替代",
 	// 能力被并入 `conversation` / 扩展。
-	makeDelegateTaskTool: "delegate 模式走 conversation 的 spawn",
 	makeEvalTool: "codemode 扩展替代",
 };
 

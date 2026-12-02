@@ -190,7 +190,6 @@ const KNOWN_ORPHANS: Record<string, string> = {
 	"server/context-budget-runner.ts": "0.123 重写后尚未重新接入内核的上下文预算执行器",
 	"server/context-usage.ts": "旧版上下文用量统计实现，内核侧改由 adapters/sdk/session-stats 提供",
 	"server/core-state-adapter.ts": "迁移期适配层实现，当前仅由单测覆盖",
-	"server/delegate-task.ts": "旧版 delegate_task 工具定义，已并入 conversation spawn",
 	"server/edit-tool.ts": "旧版 edit 工具封装，当前改走 SDK 内置 + guarded 包装",
 	"server/env-registry.ts": "环境变量事实源清单，当前由文档与单测校验",
 	"server/eval-tool.ts": "旧版 eval 工具实现，已由 codemode 扩展替代",

@@ -124,8 +124,39 @@ const delegateSchema = Type.Object({
 	persist: Type.Optional(Type.Boolean({ description: "Keep the session in history" })),
 });
 
-export function makeDelegateTaskTool(host: SubagentToolHost, lang?: () => ServerLang): ToolDefinition {
+const FOLLOW_UP_CONVERSATION_ZH =
+	`\n子代理已在左栏运行列表中。用 conversation(action="wait_all") 一次等全部完成（不用轮询）、conversation(action="get_result") 取单个结果；` +
+	`追问请在同一子代理会话里继续（conversation(action="steer")），不要重复派单。拿到结果后必须验证再汇报。`;
+const FOLLOW_UP_CONVERSATION_EN =
+	`\nThe subagent is in the left running list. Use conversation(action="wait_all") to wait for all at once (no polling), ` +
+	`conversation(action="get_result") for a single result; continue follow-ups in the SAME subagent session (conversation(action="steer")), ` +
+	`do not delegate again. Verify the result before reporting.`;
+const FOLLOW_UP_HOST_ZH =
+	`\n子代理已在左栏运行列表里（点标题可看它的流式转录）。当前引擎没有 conversation 工具：` +
+	`不要重复派同一件事；要补指令就在那条子代理会话里发起，拿到结果后必须验证再汇报。`;
+const FOLLOW_UP_HOST_EN =
+	`\nThe subagent is in the left running list (open its row to follow the stream). This engine has no conversation tool: ` +
+	`do not delegate the same task twice; continue follow-ups from that subagent conversation, and verify the result before reporting.`;
+
+/**
+ * `followUp` 决定「派完之后怎么拿结果」的措辞：
+ * - `conversation`（默认，标准引擎）：有 SDK 的 `conversation` 工具，用它 wait/get_result/steer。
+ * - `host`（外部引擎，如 agy/claude/codex）：没有 `conversation`，结果就在左侧子代理会话里，
+ *   追问/收尾都在那条会话里做（issue #1079）。
+ */
+export interface DelegateTaskOptions {
+	followUp?: "conversation" | "host";
+}
+
+export function makeDelegateTaskTool(
+	host: SubagentToolHost,
+	lang?: () => ServerLang,
+	options: DelegateTaskOptions = {},
+): ToolDefinition {
 	const getLang: () => ServerLang = lang ?? host.lang ?? (() => "en");
+	const followUp = options.followUp ?? "conversation";
+	const followUpZh = followUp === "host" ? FOLLOW_UP_HOST_ZH : FOLLOW_UP_CONVERSATION_ZH;
+	const followUpEn = followUp === "host" ? FOLLOW_UP_HOST_EN : FOLLOW_UP_CONVERSATION_EN;
 	const text = (t: string, details: unknown = {}): { content: { type: "text"; text: string }[]; details: unknown } => ({
 		content: [{ type: "text", text: t }],
 		details,
@@ -138,7 +169,9 @@ export function makeDelegateTaskTool(host: SubagentToolHost, lang?: () => Server
 		promptSnippet: "hand a well-scoped task to a specialist template",
 		promptGuidelines: [
 			"Fill every section concretely: one action, deliverables plus done criteria, explicit tool whitelist, exhaustive must_do/must_not_do, file paths and constraints",
-			"Prefer delegate_task over conversation(action='spawn'): it spawns a real subagent conversation and can be followed up in that SAME session instead of delegating again",
+			followUp === "conversation"
+				? "Prefer delegate_task over conversation(action='spawn'): it spawns a real subagent conversation and can be followed up in that SAME session instead of delegating again"
+				: "delegate_task spawns a real subagent conversation in the left running list; report its id and read its transcript instead of delegating the same task twice",
 			"Before delegating, declare which template you chose and WHY its description matches the task",
 			"After delegation ALWAYS verify the result: " +
 				"does it work, does it follow codebase patterns, did it respect MUST DO / MUST NOT DO",
@@ -197,12 +230,9 @@ export function makeDelegateTaskTool(host: SubagentToolHost, lang?: () => Server
 				pick(
 					getLang(),
 					`已派单：${convId}\n模板：${input.agent} · 标题：${title}${modelLineZh}${toolsLineZh}${securityLineZh}` +
-						`\n子代理已在左栏运行列表中。用 conversation(action="wait_all") 一次等全部完成（不用轮询）、conversation(action="get_result") 取单个结果；` +
-						`追问请在同一子代理会话里继续（conversation(action="steer")），不要重复派单。拿到结果后必须验证再汇报。`,
+						followUpZh,
 					`Delegated: ${convId}\nTemplate: ${input.agent} · Title: ${title}${modelLineEn}${toolsLineEn}${securityLineEn}` +
-						`\nThe subagent is in the left running list. Use conversation(action="wait_all") to wait for all at once (no polling), ` +
-						`conversation(action="get_result") for a single result; continue follow-ups in the SAME subagent session (conversation(action="steer")), ` +
-						`do not delegate again. Verify the result before reporting.`,
+						followUpEn,
 					"delegate.started",
 					{
 						convId: convId,

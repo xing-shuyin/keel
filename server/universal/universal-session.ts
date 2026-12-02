@@ -110,6 +110,7 @@ import {
 	type InternalMcpToolDef,
 } from "./internal-mcp.js";
 import { SlashCommandsService, parseSlash } from "../slash-commands.js";
+import { parseSubagentSlash } from "./subagent-slash.js";
 import { discoverDiskSkills, readSkillInstruction, type DiscoveredSkill } from "../skill-discovery.js";
 import type { SkillCatalogEntry } from "../skill-tool.js";
 import type { SchedulerStore } from "../scheduler-tasks.js";
@@ -673,10 +674,10 @@ export class UniversalSession implements DispatchSession {
 					name: "subagent",
 					description:
 						this.lang === "zh"
-							? "派发后台异步轻量子代理执行任务（用法: /subagent <提示词>）"
-							: "Spawn a background subagent to execute a task (/subagent <prompt>)",
-					argumentHint: "<提示词>",
-					argumentHintEn: "<prompt>",
+							? "派发后台子代理（同引擎；可 --model 指定本引擎目录里的模型，--template 用子代理模板）"
+							: "Spawn a background subagent (same engine; --model picks a model from this engine, --template uses a subagent template)",
+					argumentHint: "[--model <provider/id>] [--template <名称>] <提示词>",
+					argumentHintEn: "[--model <provider/id>] [--template <name>] <prompt>",
 					source: "builtin",
 				};
 				return [subagentCmd, ...driverCmds];
@@ -1361,18 +1362,23 @@ export class UniversalSession implements DispatchSession {
 		const slash = parseSlash(text);
 		if (slash) {
 			if (slash.name === "subagent" || slash.name.startsWith("subagent:")) {
-				const type = slash.name.startsWith("subagent:") ? slash.name.slice(9) : "general";
-				const subPrompt = slash.args.trim();
-				if (!subPrompt) {
-					this.emitNotice(
-						"warning",
-						"请提供子代理的任务指令，如 /subagent 探索当前代码库",
-						"Please provide a prompt for the subagent, e.g. /subagent explore code repository",
-					);
+				const lang = this.lang === "zh" ? "zh" : "en";
+				const parsed = parseSubagentSlash(slash.name, slash.args, lang);
+				if ("error" in parsed) {
+					// `parsed.error` 已经是当前语言的可行动提示（含用法），不再拼第二份文案。
+					this.emitNotice("warning", parsed.error, parsed.error);
 					return;
 				}
 				try {
-					const { convId } = await this.spawnSubagent(subPrompt, type, targetCwd);
+					const { convId } = await this.spawnSubagent(
+						parsed.prompt,
+						parsed.type,
+						targetCwd,
+						parsed.template,
+						parsed.model,
+						undefined,
+						parsed.persist,
+					);
 					// Record the dispatch itself: `/subagent …` is a task instruction, not a pure
 					// settings command, so without it the transcript shows a subagent appearing
 					// out of nowhere (and the notice above is transient).
@@ -3213,6 +3219,9 @@ export class UniversalSession implements DispatchSession {
 			cwd,
 			ownerId: this.clientId,
 			conversationId,
+			// 派单：外部引擎没有 SDK 的 `conversation`，`delegate_task` 是它们唯一能派给
+			// 宿主侧模板/模型的入口（issue #1079）。
+			subagents: this.subagentHost,
 			...(this.driver.capabilities.nativeAskUser ? {} : { askUser: this.askUserForConversation(conversationId) }),
 			getLang: () => this.lang as ServerLang,
 			pageCall: (req, signal, convId) => this.pageCall(req, signal, convId ?? conversationId),
@@ -4707,10 +4716,43 @@ export class UniversalSession implements DispatchSession {
 
 		this.subagentDrivers.set(convId, subDriver);
 
-		if (effectiveModel && subDriver.setModel) {
-			try {
-				await subDriver.setModel(effectiveModel);
-			} catch {}
+		// 换模型失败必须出声：以前这里是 `catch {}`，于是「已派给 liteLLM/xxx」的卡片
+		// 底下跑的其实是引擎默认模型 —— 用户以为派到了内网模型，实际没派过去（issue #1079）。
+		// 子代理只在**同一引擎**里起，所以引擎目录里没有的模型只能如实拒绝。
+		if (effectiveModel) {
+			let modelError: string | undefined;
+			if (typeof subDriver.setModel !== "function") {
+				modelError = pick(
+					this.lang as ServerLang,
+					`${subDriver.name} 引擎不支持切换模型`,
+					`The ${subDriver.name} engine cannot switch models`,
+				);
+			} else {
+				try {
+					await subDriver.setModel(effectiveModel);
+				} catch (err: unknown) {
+					modelError = err instanceof Error ? err.message : String(err);
+				}
+			}
+			if (modelError !== undefined) {
+				// 收尾：这枚子代理从没跑起来，别把它留在列表里当「运行中」。
+				this.subagentDrivers.delete(convId);
+				this.conversations.delete(convId);
+				try {
+					void subDriver.dispose();
+				} catch {}
+				if (persist) await this.store.deleteConversation(targetCwd, convId).catch(() => undefined);
+				this.flushSnapshot();
+				throw new Error(
+					pick(
+						this.lang as ServerLang,
+						`子代理跑在同一引擎（${this.engine}）上，模型「${effectiveModel}」不在它的模型目录里：${modelError}。` +
+							`要派给 keel 侧模型，请在 keel 引擎的会话里派发（或用不指定 --model 的本引擎模型）。`,
+						`Subagents run on the SAME engine (${this.engine}); model "${effectiveModel}" is not in its catalog: ${modelError}. ` +
+							`To delegate to a keel-side model, dispatch from a keel-engine conversation (or omit --model to use this engine's model).`,
+					),
+				);
+			}
 		}
 
 		if (this.disposed || generation !== this.projectGeneration || this.subagentDrivers.get(convId) !== subDriver)

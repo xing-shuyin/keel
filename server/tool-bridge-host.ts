@@ -21,6 +21,8 @@ import { makeWorktreeTool } from "./worktree-tool.js";
 import { makeSandboxTool, type SandboxToolHost } from "./sandbox-tool.js";
 import { makeMcpManageTool, type McpManageToolHost } from "./mcp-agent-tool.js";
 import { makePhoneTool } from "./phone-tool.js";
+import { makeDelegateTaskTool } from "./delegate-task.js";
+import type { SubagentToolHost } from "./subagents.js";
 import type { PhoneCallFn } from "../packages/keel/src/contracts/phone.js";
 
 export interface KeelHostToolsOptions {
@@ -49,6 +51,11 @@ export interface KeelHostToolsOptions {
 	mcpManage?: McpManageToolHost;
 	/** 手机操控的发起端（会话自己的挂起表）；缺省 = 不注册 `phone`。 */
 	phoneCall?: PhoneCallFn;
+	/**
+	 * 宿主子代理（派单）：外部引擎没有 SDK 的 `conversation`，这条端口是它们唯一能派给
+	 * 宿主侧模型/模板的入口（issue #1079）；缺省 = 不注册 `delegate_task`。
+	 */
+	subagents?: SubagentToolHost;
 }
 
 export function buildKeelHostTools(options: KeelHostToolsOptions): ToolDefinition[] {
@@ -71,6 +78,8 @@ export function buildKeelHostTools(options: KeelHostToolsOptions): ToolDefinitio
 		makeLspTool({ cwd: options.cwd, ownerId: options.ownerId, lang: options.getLang }),
 		makePatchTool({ cwd: options.cwd, ownerId: options.ownerId, lang: options.getLang }),
 		makeAgentBotTool(),
+		// 派单：引擎无关，落点是宿主自己的子代理会话（外部引擎唯一能换模型的派发入口）。
+		...(options.subagents ? [makeDelegateTaskTool(options.subagents, options.getLang, { followUp: "host" })] : []),
 		makeBgTaskTool({ background: options.background ?? (() => undefined) }),
 		...(options.claimFiles
 			? [
