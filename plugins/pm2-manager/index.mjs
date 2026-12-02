@@ -162,6 +162,24 @@ export function formatAppLine(app, now = Date.now()) {
 		.join(" ");
 }
 
+/**
+ * 探测负缓存的判定（纯函数，可单测）：只在「候选集合没变」且「最近刚失败过」时跳过 spawn。
+ * force（用户点刷新 / 改设置 / 装完自检）永远真探；候选一变（新装 pm2、换路径）也立刻重探。
+ * @param {{ force?: boolean, key?: string, lastKey?: string, lastFailAt?: number, now?: number, ttlMs?: number }} [opts]
+ */
+export function shouldSkipProbe({
+	force = false,
+	key = "",
+	lastKey = "",
+	lastFailAt = 0,
+	now = Date.now(),
+	ttlMs = 30_000,
+} = {}) {
+	if (force) return false;
+	if (!lastKey || key !== lastKey) return false;
+	return now - lastFailAt < ttlMs;
+}
+
 const OUTPUT_CAP = 6000;
 const PM2_TIMEOUT_MS = 30_000;
 const INSTALL_TIMEOUT_MS = 180_000;
@@ -223,56 +241,101 @@ export default {
 		readSettings();
 		host.onSettingsChanged?.(() => {
 			readSettings();
-			void detectPm2();
+			void detectPm2({ force: true });
 			void refreshApps();
 		});
 
 		let inFlightDetect = null;
-		const NEGATIVE_TTL_MS = 5 * 60 * 1000;
-		let lastNegativeAt = 0;
-		async function detectPm2({ deep = true } = {}) {
+		// 负缓存只允许挡住「贵的那一步（spawn node/pm2）」，不允许挡住「便宜的那一步（existsSync）」：
+		// 用户完全可能在面板外面自己 `npm i -g pm2`，入口一落地就该在下一次轮询（≤3s）里被看见，
+		// 而不是被一个 5 分钟的"未安装"结论压在面板上。
+		const PROBE_FAIL_TTL_MS = 30 * 1000;
+		const NPM_ROOT_TTL_MS = 30 * 1000;
+		let lastProbeFailAt = 0;
+		let lastProbeFailKey = "";
+		let lastNpmRootAt = 0;
+
+		const notInstalled = () => ({
+			installed: false,
+			bin: "",
+			version: "",
+			error: "未找到 pm2（可一键安装：" + INSTALL_COMMAND + "）",
+		});
+
+		/** 纯文件系统探测：零 spawn，代价只是几次 existsSync，因此每次轮询都跑得起。 */
+		const localCandidates = () => {
+			const list = [];
+			if (st.settings.pm2Bin) list.push({ bin: st.settings.pm2Bin, source: "settings" });
+			list.push(...pm2EntryCandidates({ execPath: process.execPath, env: process.env }));
+			const seen = new Set();
+			const out = [];
+			for (const c of list) {
+				if (!c.bin || seen.has(c.bin)) continue;
+				seen.add(c.bin);
+				if (existsSync(c.bin)) out.push(c);
+			}
+			return out;
+		};
+
+		async function detectPm2({ force = false } = {}) {
 			if (inFlightDetect) return inFlightDetect;
-			if (deep && !st.pm2.installed && Date.now() - lastNegativeAt < NEGATIVE_TTL_MS) {
+			// 已装的结论也要能失效：入口被卸载/挪走时，existsSync 立刻把它降级重探。
+			if (st.pm2.installed && !force && existsSync(st.pm2.bin)) return st.pm2;
+			const task = probePm2({ force });
+			inFlightDetect = task;
+			// 清除必须排在赋值之后（用 then 而不是 finally 里的同步语句）：
+			// 探测体没有 await 时会同步结束，同步的 finally 会在赋值之前把 inFlightDetect 清掉，
+			// 随后又赋给它一个已完成的 Promise —— 那一版"在飞探测"就永远挂在半空中，
+			// 之后所有调用都拿到这个陈旧的已完成 Promise，面板会永久卡在旧的结论上。
+			const clear = () => {
+				if (inFlightDetect === task) inFlightDetect = null;
+			};
+			task.then(clear, clear);
+			return task;
+		}
+
+		async function probePm2({ force }) {
+			const local = localCandidates();
+			const probe = [...local];
+			// 本地候选一个都没命中时，才去问 npm 全局根：这是唯一需要 spawn 的发现路径，单独限流。
+			if (local.length === 0 && (force || Date.now() - lastNpmRootAt >= NPM_ROOT_TTL_MS)) {
+				lastNpmRootAt = Date.now();
+				const npmCli = resolveNpmCli();
+				if (npmCli) {
+					const r = await run(process.execPath, [npmCli, "root", "-g"], { timeoutMs: 20_000 });
+					const root = r.stdout.trim().split(/\r?\n/).pop() ?? "";
+					if (root) probe.push({ bin: join(root, "pm2", "bin", "pm2"), source: "npm-root" });
+				}
+			}
+			// 候选集合没变、且刚失败过：跳过重复 spawn；候选一变（新装/换路径）就立刻重探。
+			const key = probe.map((c) => c.bin).join("|");
+			if (
+				shouldSkipProbe({
+					force,
+					key,
+					lastKey: lastProbeFailKey,
+					lastFailAt: lastProbeFailAt,
+					ttlMs: PROBE_FAIL_TTL_MS,
+				})
+			) {
+				if (!st.pm2.installed) st.pm2 = notInstalled();
 				return st.pm2;
 			}
-			inFlightDetect = (async () => {
-				try {
-					const candidates = [];
-					if (st.settings.pm2Bin) candidates.push({ bin: st.settings.pm2Bin, source: "settings" });
-					candidates.push(...pm2EntryCandidates({ execPath: process.execPath, env: process.env }));
-					const local = candidates.filter((c) => c.bin && existsSync(c.bin));
-					const probe = [...local];
-					if (deep && local.length === 0) {
-						const npmCli = resolveNpmCli();
-						if (npmCli) {
-							const r = await run(process.execPath, [npmCli, "root", "-g"], { timeoutMs: 20_000 });
-							const root = r.stdout.trim().split(/\r?\n/).pop() ?? "";
-							if (root) probe.push({ bin: join(root, "pm2", "bin", "pm2"), source: "npm-root" });
-						}
-					}
-					for (const c of probe) {
-						if (!c.bin || !existsSync(c.bin)) continue;
-						const r = await run(process.execPath, [c.bin, "-v"], { timeoutMs: 15_000 });
-						const version = stripAnsi(`${r.stdout}${r.stderr}`).trim();
-						if (r.ok && version) {
-							st.pm2 = { installed: true, bin: c.bin, version, error: "" };
-							lastNegativeAt = 0;
-							return st.pm2;
-						}
-					}
-					st.pm2 = {
-						installed: false,
-						bin: "",
-						version: "",
-						error: "未找到 pm2（可一键安装：" + INSTALL_COMMAND + "）",
-					};
-					lastNegativeAt = Date.now();
+			for (const c of probe) {
+				if (!c.bin || !existsSync(c.bin)) continue;
+				const r = await run(process.execPath, [c.bin, "-v"], { timeoutMs: 15_000 });
+				const version = stripAnsi(`${r.stdout}${r.stderr}`).trim();
+				if (r.ok && version) {
+					st.pm2 = { installed: true, bin: c.bin, version, error: "" };
+					lastProbeFailAt = 0;
+					lastProbeFailKey = "";
 					return st.pm2;
-				} finally {
-					inFlightDetect = null;
 				}
-			})();
-			return inFlightDetect;
+			}
+			st.pm2 = notInstalled();
+			lastProbeFailAt = Date.now();
+			lastProbeFailKey = key;
+			return st.pm2;
 		}
 
 		async function pm2(args, opts) {
@@ -299,8 +362,10 @@ export default {
 			if (!npmCli) return { ok: false, output: "", error: "找不到 npm CLI，请手动执行：" + INSTALL_COMMAND };
 			const r = await run(process.execPath, [npmCli, "i", "-g", "pm2"], { timeoutMs: INSTALL_TIMEOUT_MS });
 			const out = stripAnsi(`${r.stdout}\n${r.stderr}`).trim();
-			lastNegativeAt = 0;
-			await detectPm2();
+			lastProbeFailAt = 0;
+			lastProbeFailKey = "";
+			lastNpmRootAt = 0;
+			await detectPm2({ force: true });
 			if (!st.pm2.installed) {
 				return {
 					ok: false,
@@ -322,9 +387,11 @@ export default {
 				timeoutMs: INSTALL_TIMEOUT_MS,
 			});
 			const out = stripAnsi(`${r.stdout}\n${r.stderr}`).trim();
-			lastNegativeAt = 0;
+			lastProbeFailAt = 0;
+			lastProbeFailKey = "";
+			lastNpmRootAt = 0;
 			st.pm2 = { installed: false, bin: "", version: "", error: "" };
-			await detectPm2();
+			await detectPm2({ force: true });
 			if (st.pm2.installed) {
 				return {
 					ok: false,
@@ -458,7 +525,7 @@ export default {
 		});
 
 		const statusPayload = async (force = false) => {
-			if (!st.pm2.installed) await detectPm2({ deep: true });
+			await detectPm2({ force });
 			await refreshApps(force);
 			return {
 				ok: true,
@@ -472,8 +539,11 @@ export default {
 				platform: process.platform,
 			};
 		};
-		const offStatus = host.route("GET", "/status", (_req, res) => {
-			void statusPayload().then((payload) => res.json(payload));
+		// 「刷新」是用户明确要求重新探测：带 force 时连探测限流一起跳过。
+		const offStatus = host.route("GET", "/status", (req, res) => {
+			const q = req && typeof req === "object" && req.query && typeof req.query === "object" ? req.query : {};
+			const force = q.force === "1" || q.force === 1 || q.force === true;
+			void statusPayload(force).then((payload) => res.json(payload));
 		});
 		const offInstall = host.route("POST", "/install", (_req, res) => {
 			void installPm2()
@@ -539,7 +609,7 @@ export default {
 				.catch((err) => res.json({ ok: false, error: String(err?.message ?? err) }));
 		});
 		void (async () => {
-			await detectPm2({ deep: false });
+			await detectPm2();
 			await refreshApps();
 			host.log(
 				`pm2-manager activated（pm2 ${st.pm2.installed ? st.pm2.version : "未安装"}，平台 ${process.platform}）`,

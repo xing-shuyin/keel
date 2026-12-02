@@ -13,6 +13,7 @@ import pm2Plugin, {
 	parsePm2List,
 	parsePm2ListOutput,
 	pm2EntryCandidates,
+	shouldSkipProbe,
 	stripAnsi,
 	INSTALL_COMMAND,
 	UNINSTALL_COMMAND,
@@ -254,7 +255,21 @@ describe("pm2-manager /action start", () => {
 });
 
 describe("pm2 探测负缓存（0.103 审计）", () => {
-	it("未安装结论 5 分钟内缓存：/status 连续轮询不重复 spawn npm 探测", async () => {
+	it("负缓存只在候选集合没变时挡住 spawn：新装/换路径立刻重探", () => {
+		const now = 1_000_000;
+		// 候选一变（用户刚 npm i -g pm2 落地了新入口）→ 必须真探，不能被旧的否决压住
+		expect(shouldSkipProbe({ key: "b", lastKey: "a", lastFailAt: now, now })).toBe(false);
+		// 同一候选、刚失败过 → 跳过 spawn
+		expect(shouldSkipProbe({ key: "a", lastKey: "a", lastFailAt: now - 1000, now })).toBe(true);
+		// TTL 过期（30s）→ 重探
+		expect(shouldSkipProbe({ key: "a", lastKey: "a", lastFailAt: now - 31_000, now })).toBe(false);
+		// force（用户点刷新/改设置/装完自检）→ 永远真探
+		expect(shouldSkipProbe({ force: true, key: "a", lastKey: "a", lastFailAt: now, now })).toBe(false);
+		// 从没失败过 → 没有负缓存可挡
+		expect(shouldSkipProbe({ key: "a", lastKey: "", lastFailAt: 0, now })).toBe(false);
+	});
+
+	it("/status 连续轮询不重复 spawn（候选不变时按 30s 退避）", async () => {
 		let execFileCalls = 0;
 		vi.resetModules();
 		vi.doMock("node:child_process", () => ({
@@ -288,6 +303,106 @@ describe("pm2 探测负缓存（0.103 审计）", () => {
 			expect(second.installed).toBe(false);
 			expect(execFileCalls).toBe(spawnsAfterFirst);
 		} finally {
+			vi.doUnmock("node:child_process");
+			vi.resetModules();
+		}
+	});
+});
+
+describe("pm2 探测的在飞态（anchor 修复：面板永久「未安装」的根因）", () => {
+	it("首探没有候选、之后 pm2 落地：下一次 /status 立刻可见，不被已完成的在飞 Promise 冻住", async () => {
+		const fakeBin = join("F:", "fake-prefix", "node_modules", "pm2", "bin", "pm2");
+		let pm2Landed = false;
+		vi.resetModules();
+		// 候选落地与否只由 pm2Landed 决定：模拟「用户在面板外面自己 npm i -g pm2」。
+		vi.doMock("node:fs", () => ({
+			existsSync: (p: string) => (p === fakeBin ? pm2Landed : false),
+		}));
+		vi.doMock("node:child_process", () => ({
+			execFile: (
+				_cmd: string,
+				_args: string[],
+				_opts: unknown,
+				cb: (e: Error | null, stdout: string, stderr: string) => void,
+			) => {
+				setImmediate(() => cb(null, pm2Landed ? "7.1.2\n" : "", ""));
+			},
+		}));
+		try {
+			const { createMockHost: freshHost } = await import("../../plugin-sdk/index.mjs");
+			const plugin = (await import("../../plugins/pm2-manager/index.mjs")).default;
+			const host = freshHost({ settings: { pm2Bin: fakeBin } });
+			const deactivate = plugin.activate(host as any);
+			try {
+				const statusRoute = (host.mock.routes as Array<{ method: string; path: string; handler: any }>).find(
+					(r) => r.method === "GET" && r.path === "/status",
+				);
+				expect(statusRoute).toBeDefined();
+				const callStatus = () =>
+					new Promise<{ installed: boolean; version: string }>((resolve) => {
+						statusRoute!.handler({ query: {} }, { json: (p: any) => resolve(p) });
+					});
+				// 阶段一：还没装 pm2
+				expect((await callStatus()).installed).toBe(false);
+				// 阶段二：pm2 落地，轮询必须自己重新探测（旧实现在这里被冻结在旧结论上）
+				pm2Landed = true;
+				const after = await callStatus();
+				expect(after.installed).toBe(true);
+				expect(after.version).toBe("7.1.2");
+			} finally {
+				deactivate?.();
+			}
+		} finally {
+			vi.doUnmock("node:fs");
+			vi.doUnmock("node:child_process");
+			vi.resetModules();
+		}
+	});
+
+	it("用户点刷新（/status?force=1）跳过探测限流，强制真探", async () => {
+		const fakeBin = join("F:", "fake-prefix", "node_modules", "pm2", "bin", "pm2");
+		let probes = 0;
+		let ok = false;
+		vi.resetModules();
+		vi.doMock("node:fs", () => ({ existsSync: (p: string) => p === fakeBin }));
+		vi.doMock("node:child_process", () => ({
+			execFile: (
+				_cmd: string,
+				args: string[],
+				_opts: unknown,
+				cb: (e: Error | null, stdout: string, stderr: string) => void,
+			) => {
+				if (args.includes("-v")) probes++;
+				setImmediate(() => cb(ok ? null : new Error("no pm2"), ok ? "7.1.2\n" : "", ""));
+			},
+		}));
+		try {
+			const { createMockHost: freshHost } = await import("../../plugin-sdk/index.mjs");
+			const plugin = (await import("../../plugins/pm2-manager/index.mjs")).default;
+			const host = freshHost({ settings: { pm2Bin: fakeBin } });
+			const deactivate = plugin.activate(host as any);
+			try {
+				const statusRoute = (host.mock.routes as Array<{ method: string; path: string; handler: any }>).find(
+					(r) => r.method === "GET" && r.path === "/status",
+				);
+				const callStatus = (query: Record<string, unknown>) =>
+					new Promise<{ installed: boolean }>((resolve) => {
+						statusRoute!.handler({ query }, { json: (p: any) => resolve(p) });
+					});
+				expect((await callStatus({})).installed).toBe(false);
+				const probesAfterFirst = probes;
+				// 30s 退避内普通轮询不再 spawn
+				expect((await callStatus({})).installed).toBe(false);
+				expect(probes).toBe(probesAfterFirst);
+				// force 不管退避，必须再探一次
+				ok = true;
+				expect((await callStatus({ force: "1" })).installed).toBe(true);
+				expect(probes).toBe(probesAfterFirst + 1);
+			} finally {
+				deactivate?.();
+			}
+		} finally {
+			vi.doUnmock("node:fs");
 			vi.doUnmock("node:child_process");
 			vi.resetModules();
 		}

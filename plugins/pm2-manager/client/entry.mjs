@@ -206,9 +206,10 @@ function createApp(container) {
 		root.innerHTML = parts.join("");
 	}
 
-	async function refresh() {
+	// force=true 只给用户手点的「刷新」：跳过服务端探测限流，装完 pm2 立刻看得出来。
+	async function refresh(force = false) {
 		try {
-			const res = await api("/status");
+			const res = await api(force ? "/status?force=1" : "/status");
 			if (res && typeof res === "object") {
 				state = { ...state, ...res, loaded: true, error: res.error || "" };
 				lastKnownState = {
@@ -284,7 +285,7 @@ function createApp(container) {
 		}
 		if (el.tagName !== "BUTTON") return;
 		if (kind === "refresh") {
-			void refresh().then(() => render());
+			void refresh(true).then(() => render());
 			return;
 		}
 		if (kind === "install") {
