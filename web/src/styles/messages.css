@@ -175,6 +175,16 @@
 	margin-left: auto;
 }
 
+.msg-duration {
+	font-size: 11px;
+	color: var(--text-faint);
+	font-family: var(--mono);
+}
+
+.main.hide-model-row .msg-assistant .msg-meta .msg-duration {
+	display: none;
+}
+
 .main.hide-model-row .msg-model {
 	display: none;
 }

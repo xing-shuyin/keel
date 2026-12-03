@@ -635,6 +635,7 @@
 	"editAttachmentHint": "Original attachments kept — paste/drop images or files · ⌘/Ctrl+Enter to submit · Esc to cancel",
 	"expandMsg": "Expand",
 	"collapseMsg": "Collapse",
+	"messageDuration": "Response time",
 	"toolCalls": "tool calls",
 	"bashRuns": "bash runs",
 	"images": "images",

@@ -17,6 +17,7 @@ import { toggleExportImageSelect, useExportImage } from "../export-image-state";
 import { hasMessageWidget } from "../plugin-fence";
 import type { UiSlotEntry } from "../ui-slots";
 import { isAbortedTurn } from "../aborted-turn";
+import { formatDuration } from "../tool-time";
 
 import { AttachmentCard, CompactionCard, SkillCard } from "../features/messages/blocks/AuxCards";
 import { Block } from "../features/messages/blocks/ContentBlock";
@@ -343,6 +344,11 @@ export const Message = memo(function Message({
 					</span>
 				)}
 				{message.model && <span className="msg-model">{message.model}</span>}
+				{message.role === "assistant" && !!message.durationMs && message.durationMs > 0 && (
+					<span className="msg-duration" title={t("messageDuration")}>
+						{formatDuration(message.durationMs)}
+					</span>
+				)}
 				{message.timestamp && <span className="msg-time">{formatTime(message.timestamp)}</span>}
 				{qnIndex !== undefined && onJump && (
 					<button

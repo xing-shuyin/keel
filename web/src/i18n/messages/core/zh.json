@@ -635,6 +635,7 @@
 	"editAttachmentHint": "原附件已保留，可粘贴/拖入新图片或文件 · ⌘/Ctrl+Enter 提交 · Esc 取消",
 	"expandMsg": "展开",
 	"collapseMsg": "收起",
+	"messageDuration": "回复耗时",
 	"toolCalls": "工具调用",
 	"bashRuns": "终端运行",
 	"images": "图片",
