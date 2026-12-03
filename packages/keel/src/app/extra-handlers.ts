@@ -7,6 +7,7 @@ import type { ServerMessage, SessionSearchResult } from "../protocol.js";
 import type { SessionListScanState } from "../session-list-scan.js";
 import { searchSessions } from "../session-search.js";
 import { PI_AGENT_PRESETS, PI_PERMISSION_OPTIONS } from "../tool-catalog.js";
+import { DEFAULT_PERMISSION_PRESET } from "../domains/tools/index.js";
 import {
 	applySessionListLimit,
 	scanHistory,
@@ -89,6 +90,14 @@ function searchableOf(entry: HistoryEntry): {
 	};
 }
 
+export function permissionFrame(defaultPreset?: string): ServerMessage {
+	return {
+		type: "dsh_permission",
+		options: PI_PERMISSION_OPTIONS,
+		defaultPreset: defaultPreset || DEFAULT_PERMISSION_PRESET,
+	};
+}
+
 /**
  * 六个「端口/域/帧都齐、只差 handler」的成员：这里只做编排，能力本身都在既有域与端口后面
  * （分页状态在 `domains/history/limit.ts`、检索在 `session-search.ts`、预设目录在 `tool-catalog.ts`、
@@ -119,11 +128,6 @@ export function createExtraHandlers(runtime: ExtraHandlerRuntime, frames: () => 
 	const presetsFrame = (defaultPreset: string): ServerMessage => ({
 		type: "dsh_presets",
 		presets: PI_AGENT_PRESETS,
-		defaultPreset,
-	});
-	const permissionFrame = (defaultPreset: string): ServerMessage => ({
-		type: "dsh_permission",
-		options: PI_PERMISSION_OPTIONS,
 		defaultPreset,
 	});
 

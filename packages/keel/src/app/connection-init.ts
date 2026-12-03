@@ -7,6 +7,7 @@ import type { ServerMessage } from "../protocol.js";
 import type { Conversation } from "../kernel/conversation/index.js";
 import { DEFAULT_GOAL_PREFS, goalStatusOfPrefs } from "../domains/goals/handlers.js";
 import type { ClientRuntime } from "./client-runtime.js";
+import { permissionFrame } from "./extra-handlers.js";
 import type { HostFaces } from "./host-faces.js";
 import type { SessionRegistry } from "./session-registry.js";
 
@@ -168,7 +169,7 @@ export interface ConnectFrameInput {
  * | 9 | `listProviderKeys()` | ★ `dispatch.listProviderKeys()` |
  * | 10 | `listProviderOAuthFlows()` | ★ `dispatch.listProviderOAuthFlows()` |
  * | 11 | `pushDefaultModel()` | ★ `runtime.optionalFrames().pushDefaultModel()`（★ 键星标 +「设为全局默认」按钮态）｜
- * | 12 | `refreshAgentPresets()` + `refreshPermission()` | ★ `dispatch.refreshAgentPresets()`；权限预设帧没有只读/重推的 handler（只有 `setDefaultPermissionPreset` 会发），不编一条 |
+ * | 12 | `refreshAgentPresets()` + `refreshPermission()` | ★ `dispatch.refreshAgentPresets()` + `emit(permissionFrame(...))`（`dsh_permission` 无拉取型客户端消息，连接期与重连统一由这里推送） |
  * | 13 | `pushTerminals()` | 无对应帧（内核没有 `terminal_list` 生产者；终端按请求出帧） |
  *
  * 帧顺序照老实现（会话 → 目标 → 设置 → 后台 → 供应商 → 预设）：设置帧里会读当前审批策略
@@ -191,8 +192,9 @@ function pushConnectFrames(input: ConnectFrameInput, dispatch: DispatchSession):
 	}
 	// 11 全局默认模型（模型选择器的 ★ 标记 + 「设为全局默认」按钮态）。
 	runtime.optionalFrames()?.pushDefaultModel();
-	// 12 智能体预设目录（`dsh_presets`）：缺省预设是客户端徽标的源。
+	// 12 智能体预设目录（`dsh_presets`）与权限预设目录（`dsh_permission`）：前端权限开关与默认权限设置依赖连接期下发。
 	void dispatch.refreshAgentPresets?.();
+	emit(permissionFrame(stateStore.getSettingsSnapshot(clientId).defaultPermissionPreset));
 	// 13 历史会话列表（sessions 帧）：连接期推一次，让历史面板首屏有内容。
 	void runtime.optionalFrames()?.refreshSessions();
 	// 14 待答问卷队列（question_queue）：连接期推一次，恢复待处理问卷。

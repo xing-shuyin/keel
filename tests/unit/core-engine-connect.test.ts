@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SettingsFramePort } from "../../packages/keel/src/contracts/settings.js";
 import type { BackgroundPort } from "../../packages/keel/src/contracts/background.js";
 import type { ServerMessage } from "../../packages/keel/src/protocol.js";
+import { PI_PERMISSION_OPTIONS } from "../../packages/keel/src/tool-catalog.js";
 import { createFakeSettingsStore } from "../helpers/fake-settings-store.js";
 
 /**
@@ -151,6 +152,13 @@ describe("core/app · 连接期初始态帧（B）", () => {
 		expect(types()).toContain("settings_state");
 		expect(types()).toContain("bg_servers");
 		expect(types()).toContain("dsh_presets");
+		expect(types()).toContain("dsh_permission");
+		const perm = sent.find((m) => m.type === "dsh_permission");
+		expect(perm).toEqual({
+			type: "dsh_permission",
+			options: PI_PERMISSION_OPTIONS,
+			defaultPreset: "workspace-write-never",
+		});
 		// `pushDefaultModel` 由宿主面建好时推（`host-faces.ts`）——连接期一次，不重复。
 		expect(types().filter((t) => t === "default_model")).toHaveLength(1);
 		expect(settingsPushes).toHaveLength(1);
@@ -175,6 +183,7 @@ describe("core/app · 连接期初始态帧（B）", () => {
 		expect(second.types()).toContain("settings_state");
 		expect(second.types()).toContain("goal_status");
 		expect(second.types()).toContain("conversations");
+		expect(second.types()).toContain("dsh_permission");
 		// 期望变（P6）：同一 clientId 的活 socket 是老 `emit()` 的扇出口径（`sinks` 里每个都收），
 		// 所以重推这一批旧 socket 同样收到——它们是同一份运行时的镜像，不是被「换掉」的外部连接。
 		expect(new Set(first.types().slice(before))).toEqual(new Set(second.types()));
@@ -186,7 +195,22 @@ describe("core/app · 连接期初始态帧（B）", () => {
 		await engine.attach("c1", (msg) => void third.sent.push(msg));
 		expect(third.types()).toContain("settings_state");
 		expect(third.types()).toContain("conversations");
+		expect(third.types()).toContain("dsh_permission");
 		expect(openTurnSession).toHaveBeenCalledTimes(1);
+	});
+
+	it("连接期推送的 dsh_permission 反映已保存的 defaultPermissionPreset", async () => {
+		const store = createFakeSettingsStore();
+		store.saveSettings("c1", { defaultPermissionPreset: "read-only" });
+		const engine = engineWith({ stateStore: store });
+		const { sent } = collector();
+		await engine.attach("c1", (msg) => void sent.push(msg));
+
+		expect(sent.find((m) => m.type === "dsh_permission")).toEqual({
+			type: "dsh_permission",
+			options: PI_PERMISSION_OPTIONS,
+			defaultPreset: "read-only",
+		});
 	});
 
 	it("模型/供应商端口没装配时不推供应商帧、也不把连接搞挂", async () => {
