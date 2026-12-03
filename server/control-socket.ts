@@ -32,7 +32,7 @@ export function controlPath(dataDir: string, port: number): string {
 }
 
 export interface ControlCommand {
-	cmd: "status" | "quiesce" | "unquiesce";
+	cmd: "status" | "quiesce" | "unquiesce" | "stop";
 }
 
 export interface ControlStatus {
@@ -55,8 +55,14 @@ export function startControlServer(opts: {
 	dataDir: string;
 	port: number;
 	authToken?: () => string;
+	/**
+	 * `stop` 命令的收场动作（正常退出流程）。只有运行中的进程自己知道「我还活着、我是谁」——
+	 * 前台 `keel start` 拉起的实例没有任何 supervisor 可停，CLI 的 `keel stop` 只能靠这条通道让它退场
+	 * （issue #1038）。缺省不接 = 只报 ok，不退出（测试 / 只读宿主）。
+	 */
+	onStop?: () => void;
 }): () => void {
-	const { service, dataDir, port, authToken } = opts;
+	const { service, dataDir, port, authToken, onStop } = opts;
 	const path = controlPath(dataDir, port);
 	let server: Server;
 	let bound = false;
@@ -129,11 +135,22 @@ export function startControlServer(opts: {
 						service.unquiesce();
 						resp = { ok: true };
 						break;
+					case "stop":
+						resp = { ok: true, pid: process.pid };
+						break;
 					default:
 						resp = { ok: false, error: `unknown cmd: ${String((req as { cmd?: unknown }).cmd)}` };
 						break;
 				}
 				sock.write(JSON.stringify(resp) + "\n");
+				// 先让回包出网卡再收场：客户端要读到 ok 才敢说「已受理」。
+				if (req.cmd === "stop" && resp.ok && onStop) {
+					setImmediate(() => {
+						try {
+							onStop();
+						} catch {}
+					});
+				}
 			}
 		});
 		sock.on("error", () => {});

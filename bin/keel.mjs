@@ -91,7 +91,7 @@ const HELP_ZH = `keel v${pkg.version} — web chat for the pi coding agent
   keel                                   启动服务器（前台，Ctrl+C 停止，自动打开浏览器）
   keel --engine claude --port 9000 --cwd /path   启动并指定引擎 / 端口 / 工作目录 / 数据目录
   keel --no-browser                  启动但不自动打开浏览器
-  keel stop|restart|status [选项]       停止 / 重启 / 查看已安装服务（server 的短命令）
+  keel stop|restart|status [选项]       停止 / 重启 / 查看服务（前台实例与服务托管都认，按端口兜底）
   keel upgrade [--dry-run] [--version <版本>]  升级全局安装；官方 registry 定版，镜像下载回退
   keel update                            upgrade 的兼容别名
   keel server install [选项]         安装系统服务（开机自启）并启动
@@ -162,7 +162,7 @@ Usage (keel is primary; pwu / piwebui / pi-web-ui are compatibility aliases):
   keel                               Start server (foreground, Ctrl+C to stop, auto-opens browser)
   keel --engine claude --port 9000 --cwd /path   Start with engine/port/cwd/data-dir overrides
   keel --no-browser                   Start without auto-opening browser
-  keel stop|restart|status [options]   Manage the installed service (short form of server ...)
+  keel stop|restart|status [options]   Stop/restart/inspect the service or a foreground instance (port fallback)
   keel upgrade [--dry-run] [--version <version>]  Upgrade the global install; official version, mirror downloads
   keel update                            Compatibility alias for upgrade
   keel server install [options]       Install system service (autostart on boot) and launch it
@@ -1711,6 +1711,155 @@ function controlCommand(opts, cmd) {
 	});
 }
 
+/**
+ * 端口上正在监听的 PID（macOS / Linux 用 lsof，Windows 用 netstat）。
+ * 只在「控制 socket 够不着、但端口确实有人」时当兜底用（issue #1038）。
+ */
+function listeningPidsOnPort(port) {
+	const value = Number(port);
+	if (!Number.isInteger(value) || value <= 0) return [];
+	if (isWin) return winListeningPidsOnPort(value);
+	const res = spawnSync("lsof", ["-nP", `-iTCP:${value}`, "-sTCP:LISTEN", "-t"], {
+		windowsHide: true,
+		encoding: "utf8",
+	});
+	if (res.status !== 0) return [];
+	const pids = new Set();
+	for (const line of String(res.stdout ?? "").split(/\r?\n/)) {
+		const pid = Number(line.trim());
+		if (Number.isInteger(pid) && pid > 0) pids.add(pid);
+	}
+	return [...pids];
+}
+
+/** 端口上的 HTTP 服务是不是 keel（/api/health 认身份）——不是自己的端口绝不杀。 */
+function probeKeelHealth(port, timeoutMs = 1500) {
+	return new Promise((resolvePromise) => {
+		const req = httpGet({ host: "127.0.0.1", port: Number(port), path: "/api/health", timeout: timeoutMs }, (res) => {
+			let body = "";
+			res.setEncoding("utf8");
+			res.on("data", (chunk) => {
+				body += chunk;
+				if (body.length > 64 * 1024) req.destroy();
+			});
+			res.on("end", () => {
+				try {
+					const json = JSON.parse(body);
+					resolvePromise(json && json.ok === true && typeof json.piVersion === "string" ? json : null);
+				} catch {
+					resolvePromise(null);
+				}
+			});
+		});
+		req.on("timeout", () => req.destroy());
+		req.on("error", () => resolvePromise(null));
+	});
+}
+
+function killLocalPid(pid, signal = "SIGTERM") {
+	try {
+		process.kill(pid, signal);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+async function waitUntilStopped(port, pid, timeoutMs) {
+	const deadline = Date.now() + timeoutMs;
+	while (Date.now() < deadline) {
+		const listening = listeningPidsOnPort(port).length > 0;
+		const alive = pid ? pidAlive(pid) : false;
+		if (!listening && !alive) return true;
+		await new Promise((r) => setTimeout(r, 200));
+	}
+	return false;
+}
+
+/**
+ * 停掉「正在跑的那个实例」——不看它是谁拉起来的（前台 `keel start` / 桌面快捷方式 / 系统服务）。
+ *
+ * 判定顺序（先礼后兵）：
+ * 1. 控制 socket：实例自述 pid 并自己走正常 shutdown 收场（落盘、杀子进程树、释放端口）；
+ * 2. 端口兜底：socket 够不着时按端口找持有者，**先拿 /api/health 认身份**，认不出就不动手；
+ * 3. 都不是：如实回报「没有运行中的实例」，不再谎报「已停止」。
+ */
+async function stopRunningInstance(opts) {
+	const port = Number(resolvedServicePort(opts));
+	const live = await controlCommand(opts, "status");
+	const livePid = live && live.ok && Number.isInteger(live.pid) ? live.pid : undefined;
+	if (live && live.ok) {
+		const ack = await controlCommand(opts, "stop");
+		// 老内核不认 stop（回 ok:false）就别干等：直接进端口兜底
+		const patience = ack && ack.ok ? 15_000 : 2_000;
+		if (await waitUntilStopped(port, livePid, patience)) return { how: "instance", pid: livePid, port };
+	}
+	const pids = listeningPidsOnPort(port).filter((p) => p !== process.pid);
+	if (pids.length === 0) {
+		// 端口空着、socket 也不应答：真的没在跑（也可能 lsof 缺失，下面靠 health 兜）。
+		const health = await probeKeelHealth(port);
+		if (health) return { how: "unresolvable", port };
+		return { how: "none", port };
+	}
+	const health = await probeKeelHealth(port);
+	if (!health) return { how: "foreign", port, pids };
+	for (const pid of pids) killLocalPid(pid);
+	if (await waitUntilStopped(port, undefined, 8_000)) return { how: "port", pid: pids[0], port };
+	for (const pid of pids) killLocalPid(pid, "SIGKILL");
+	if (await waitUntilStopped(port, undefined, 3_000)) return { how: "port", pid: pids[0], port };
+	return { how: "failed", port, pids };
+}
+
+/** 「到底停没停」只有一处裁定的**出口**：把真实结果原样说给人，不再一律打印「已停止」。 */
+function reportStopResult(name, res, { quietNone = false } = {}) {
+	switch (res.how) {
+		case "instance":
+			console.log(
+				ZH
+					? `⏹  已停止 ${name} 的运行中实例（PID ${res.pid ?? "未知"} · 端口 ${res.port}）`
+					: `⏹  Stopped the running ${name} instance (PID ${res.pid ?? "unknown"} · port ${res.port})`,
+			);
+			return true;
+		case "port":
+			console.log(
+				ZH
+					? `⏹  已停止 ${name} 的运行中实例（按端口 ${res.port} 兜底 · PID ${res.pid}）`
+					: `⏹  Stopped the running ${name} instance (port ${res.port} fallback · PID ${res.pid})`,
+			);
+			return true;
+		case "unresolvable":
+			console.log(
+				ZH
+					? `⚠ 端口 ${res.port} 上还有 keel 服务应答，但找不到它的 PID（缺 lsof？）：请在该终端 Ctrl+C，或用系统进程管理器结束它`
+					: `⚠ A keel server still answers on port ${res.port} but its PID cannot be resolved (lsof missing?): press Ctrl+C in its terminal, or end it with your system process manager`,
+			);
+			return false;
+		case "foreign":
+			console.log(
+				ZH
+					? `· 端口 ${res.port} 被 PID ${res.pids.join(", ")} 占着，但它不是 keel 服务（/api/health 认不出）——不动它`
+					: `· Port ${res.port} is held by PID ${res.pids.join(", ")}, which is not a keel server (/api/health did not match) — leaving it alone`,
+			);
+			return false;
+		case "failed":
+			console.error(
+				ZH
+					? `✖ 未能停止 ${name}：端口 ${res.port} 仍被 PID ${res.pids.join(", ")} 占用`
+					: `✖ Failed to stop ${name}: port ${res.port} is still held by PID ${res.pids.join(", ")}`,
+			);
+			return false;
+		default:
+			// 服务托管那步已经停过了：别再补一句「没有运行中的实例」误导人
+			if (!quietNone)
+				console.log(
+					ZH
+						? `· 没有运行中的 ${name} 实例（端口 ${res.port} 空闲）`
+						: `· No running ${name} instance (port ${res.port} is free)`,
+				);
+			return false;
+	}
+}
+
 function isLocalLoopback(addr) {
 	if (!addr) return false;
 	const s = addr.trim().toLowerCase();
@@ -1858,7 +2007,15 @@ async function setQuiesce(opts, on) {
 	);
 }
 
-function controlService(action, opts) {
+/**
+ * 服务生命周期控制（status/start/restart/stop）的唯一实现。
+ *
+ * 两个语义必须分开（issue #1038）：
+ * - **系统服务**（launchd / systemd / Windows 登录自启）= 「以后要不要开机自启」；
+ * - **运行中实例**（前台 `keel start` / 桌面快捷方式 / 服务拉起）= 「现在这个进程」。
+ * 旧实现把 stop 等同于「停服务」，于是前台起的实例根本停不下来，却还打印「已停止」。
+ */
+async function controlService(action, opts) {
 	const name = serviceName(opts);
 
 	if (isMac) {
@@ -1924,24 +2081,42 @@ function controlService(action, opts) {
 				return;
 			}
 			if (isDefaultServiceName(name)) uninstallLegacyLaunchd();
-			if (!loaded())
+			if (!loaded()) {
+				const live = await controlCommand(opts, "status");
+				if (live && live.ok)
+					fail(
+						ZH
+							? `这个实例是前台启动的（PID ${live.pid}，无 launchd 托管），没法原地重启：\n` +
+									`  在它的终端 Ctrl+C 后重新 keel start；想以后一键重启先 keel server install。`
+							: `This instance was started in the foreground (PID ${live.pid}, no launchd supervision) and cannot be restarted in place:\n` +
+									`  press Ctrl+C in its terminal and run keel start again, or run keel server install for one-command restarts.`,
+					);
 				fail(ZH ? `${label} 未加载，请先 keel server start` : `${label} not loaded, run keel server start first`);
+			}
 			run("launchctl", ["kickstart", "-k", target]);
 			console.log(ZH ? `✅ 已重启 ${label}` : `✅ Restarted ${label}`);
 			return;
 		}
 
 		if (action === "stop") {
-			run("launchctl", ["bootout", target], {
-				ignoreError: true,
-				silent: true,
-			});
-			if (isDefaultServiceName(name)) uninstallLegacyLaunchd();
-			console.log(
-				ZH
-					? `⏹  已停止 ${label}（已卸载，不再开机自启；start 恢复）`
-					: `⏹  Stopped ${label} (uninstalled, auto-start removed; start to resume)`,
-			);
+			const jobLoaded = loaded();
+			if (jobLoaded) {
+				run("launchctl", ["bootout", target], {
+					ignoreError: true,
+					silent: true,
+				});
+				if (isDefaultServiceName(name)) uninstallLegacyLaunchd();
+			}
+			// 先摘掉 launchd 托管（KeepAlive 会复活进程），再让实例自己收场。
+			const res = await stopRunningInstance(opts);
+			const stopped = reportStopResult(name, res, { quietNone: jobLoaded });
+			if (jobLoaded)
+				console.log(
+					ZH
+						? `   ${label} 已卸载（不再开机自启；start 恢复）`
+						: `   ${label} unloaded (auto-start removed; start to resume)`,
+				);
+			if (!stopped && res.how === "failed") process.exitCode = 1;
 			return;
 		}
 
@@ -1949,13 +2124,48 @@ function controlService(action, opts) {
 	}
 
 	if (isLinux) {
-		ensureRootForSystemctl();
+		const unit = `${name}.service`;
+		const installed = () => existsSync(systemdUnitPath(name));
 		if (action === "status") {
-			run("systemctl", ["status", `${name}.service`, "--no-pager"]);
+			if (installed()) run("systemctl", ["status", unit, "--no-pager"], { ignoreError: true });
+			else
+				console.log(
+					ZH ? `${unit}: 未安装（运行 keel server install 安装）` : `${unit}: not installed (run keel server install)`,
+				);
 			return;
 		}
-		run("systemctl", [action, `${name}.service`]);
-		console.log(`✅ ${action} ${name}.service`);
+		if (action === "stop") {
+			const unitInstalled = installed();
+			if (unitInstalled) {
+				ensureRootForSystemctl();
+				run("systemctl", ["stop", unit], { ignoreError: true, silent: true });
+			}
+			const res = await stopRunningInstance(opts);
+			const stopped = reportStopResult(name, res, { quietNone: unitInstalled });
+			if (unitInstalled)
+				console.log(
+					ZH
+						? `   ${unit} 已停止（自启保留；uninstall 移除）`
+						: `   ${unit} stopped (auto-start preserved; uninstall to remove)`,
+				);
+			if (!stopped && res.how === "failed") process.exitCode = 1;
+			return;
+		}
+		if (action === "restart" && !installed()) {
+			const live = await controlCommand(opts, "status");
+			if (live && live.ok)
+				fail(
+					ZH
+						? `这个实例是前台启动的（PID ${live.pid}，无 systemd 托管），没法原地重启：\n` +
+								`  在它的终端 Ctrl+C 后重新 keel start；想以后一键重启先 keel server install。`
+						: `This instance was started in the foreground (PID ${live.pid}, no systemd supervision) and cannot be restarted in place:\n` +
+								`  press Ctrl+C in its terminal and run keel start again, or run keel server install for one-command restarts.`,
+				);
+			fail(ZH ? `${unit} 未安装，请先 keel server install` : `${unit} not installed, run keel server install first`);
+		}
+		ensureRootForSystemctl();
+		run("systemctl", [action, unit]);
+		console.log(`✅ ${action} ${unit}`);
 		return;
 	}
 
@@ -2042,10 +2252,20 @@ function controlService(action, opts) {
 				);
 				return;
 			}
-			if (!installed)
+			if (!installed) {
+				const live = await controlCommand(opts, "status");
+				if (live && live.ok)
+					fail(
+						ZH
+							? `这个实例是前台启动的（PID ${live.pid}，无登录自启托管），没法原地重启：\n` +
+									`  在它的终端 Ctrl+C 后重新 keel start；想以后一键重启先 keel server install。`
+							: `This instance was started in the foreground (PID ${live.pid}, no login auto-start supervision) and cannot be restarted in place:\n` +
+									`  press Ctrl+C in its terminal and run keel start again, or run keel server install for one-command restarts.`,
+					);
 				fail(
 					ZH ? `${name} 不存在，请先运行 keel server install` : `${name} does not exist, run keel server install first`,
 				);
+			}
 			stopWinInstance(name);
 			launchWinService(winVbsPath(name));
 			console.log(ZH ? `✅ 已重启 ${name}` : `✅ Restarted ${name}`);
@@ -2054,39 +2274,33 @@ function controlService(action, opts) {
 
 		if (action === "stop") {
 			const stopPort = Number(resolvedServicePort(opts));
-			if (legacy) {
+			if (legacy)
 				run("schtasks", ["/End", "/TN", name], {
 					ignoreError: true,
 					silent: true,
 				});
-				const res = stopWinInstance(name, stopPort);
-				if (!res.stopped) {
-					fail(
-						ZH
-							? `未能停止 ${name}：端口 ${stopPort} 仍被占用（PID: ${res.remainingPids.join(", ")}）`
-							: `Failed to stop ${name}: port ${stopPort} still listening (PID: ${res.remainingPids.join(", ")})`,
-					);
-				}
-				console.log(
-					ZH
-						? `⏹  已停止 ${name}（旧版计划任务；重新 server install 可迁移到登录自启）`
-						: `⏹  Stopped ${name} (legacy scheduled task; re-run server install to migrate to login auto-start)`,
-				);
-				return;
-			}
-			const res = stopWinInstance(name, stopPort);
-			if (!res.stopped) {
+			// 1) 先让实例自己走正常 shutdown（前台 / 快捷方式拉起的实例根本没有 watchdog 可停）
+			const res = await stopRunningInstance(opts);
+			// 2) Windows 特有残留：看门狗脚本、pid 文件、端口占用
+			const win = stopWinInstance(name, stopPort);
+			const stopped = reportStopResult(name, res, { quietNone: installed || legacy });
+			if (!win.stopped)
 				fail(
 					ZH
-						? `未能停止 ${name}：端口 ${stopPort} 仍被占用（PID: ${res.remainingPids.join(", ")}）`
-						: `Failed to stop ${name}: port ${stopPort} still listening (PID: ${res.remainingPids.join(", ")})`,
+						? `未能停止 ${name}：端口 ${stopPort} 仍被占用（PID: ${win.remainingPids.join(", ")}）`
+						: `Failed to stop ${name}: port ${stopPort} still listening (PID: ${win.remainingPids.join(", ")})`,
 				);
-			}
-			console.log(
-				ZH
-					? `⏹  已停止 ${name}（自启保留；uninstall 移除）`
-					: `⏹  Stopped ${name} (auto-start preserved; uninstall to remove)`,
-			);
+			if (!stopped && res.how === "failed") process.exitCode = 1;
+			if (legacy)
+				console.log(
+					ZH
+						? `   旧版计划任务已停用（重新 server install 可迁移到登录自启）`
+						: `   Legacy scheduled task stopped (re-run server install to migrate to login auto-start)`,
+				);
+			else if (installed)
+				console.log(
+					ZH ? `   ${name} 自启保留（uninstall 移除）` : `   ${name} auto-start preserved (uninstall to remove)`,
+				);
 			return;
 		}
 
@@ -4016,7 +4230,7 @@ async function serverCmd(argv) {
 	if (positionals.length === 0) {
 		console.log(HELP);
 		console.log(ZH ? "--- 当前服务状态 ---" : "--- Current service status ---");
-		controlService("status", opts);
+		await controlService("status", opts);
 		return;
 	}
 	const action = positionals[0];
@@ -4079,16 +4293,16 @@ async function serverCmd(argv) {
 		}
 		case "start":
 		case "restart": {
-			controlService(action, opts);
+			await controlService(action, opts);
 			const fallbackToken = process.env.KEEL_TOKEN || "";
 			await printRunningServiceAccess(opts, opts.host ?? process.env.KEEL_HOST, fallbackToken);
 			break;
 		}
 		case "stop":
-			controlService(action, opts);
+			await controlService(action, opts);
 			break;
 		case "status":
-			controlService("status", opts);
+			await controlService("status", opts);
 			await printLiveStatus(opts);
 			break;
 		case "quiesce":

@@ -11,7 +11,7 @@ keel .                                    # 以当前目录启动（等价于 ke
 keel ./my-project --port 9000              # 以指定目录启动
 keel --port 9000 --cwd /path               # 前台
 keel status                                # 查看已安装服务与运行状态
-keel stop                                  # 停止服务（Windows 含按端口兜底）
+keel stop                                  # 停止服务或运行中的实例（前台实例也认，按端口兜底）
 keel restart                               # 重启已安装的服务
 keel upgrade                               # 升级全局安装
 keel upgrade --dry-run                     # 只打印版本与下载计划
@@ -35,6 +35,8 @@ keel server status|start|restart|stop|uninstall
 #                                           #   start|stop|restart|status 同时支持一级短命令，保留给现有脚本
 # Docker：docker-compose.yml（端口映射 + 挂载数据目录）
 ```
+
+`stop` 不看实例是谁拉起来的：先经控制 socket 让运行中进程自己走正常 shutdown（前台 `keel start`、桌面快捷方式拉起的实例没有任何 supervisor 可停，这是唯一能让它体面退场的通道）；控制 socket 够不着时按端口兜底，且**先用 `/api/health` 认身份**，端口上不是 keel 服务就不动手。服务托管（launchd/systemd/登录自启）会先摘掉，避免 KeepAlive 把进程复活。什么也没跑时如实回「没有运行中的实例」，不再谎报「已停止」。前台启动的实例无法原地 `keel restart`（没有 supervisor 可拉起），会提示回原终端 Ctrl+C 后重跑，或先 `keel server install`。
 
 `upgrade` 的版本解析固定请求官方 `registry.npmjs.org`，不会把镜像的 `latest` 当作权威；下载按已配置 registry、npmmirror、腾讯云、华为云、官方 registry 依次回退，安装指定版本而不是镜像可能过期的 `latest`。执行前要求当前目录含 `package.json`，避免 npm 把任意目录当项目根；`--dry-run` 不安装、不停止服务。升级只替换磁盘文件，运行中的实例需另行 `keel restart`。若旧 `pi-web-ui` 包仍占用重叠的命令别名，按提示先 `npm uninstall -g pi-web-ui` 再重试；用户数据目录不会被删除。
 

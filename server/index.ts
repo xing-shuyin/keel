@@ -4549,6 +4549,9 @@ const stopControl = startControlServer({
 	dataDir: DATA_DIR,
 	port: PORT,
 	authToken: () => AUTH_TOKEN,
+	// `keel stop` 对「无 supervisor 的实例」（前台 `keel start`、桌面快捷方式直拉）唯一的收场通道：
+	// 走正常 shutdown 流程（落盘、杀子进程树、释放端口），而不是被 CLI 按端口盲杀。
+	onStop: () => void shutdown("SIGTERM"),
 });
 
 const SHUTDOWN_FORCE_EXIT_MS = 5000;

@@ -10,7 +10,9 @@
 
 ## [Unreleased]
 
-暂无未发布内容。
+### Fixed
+
+- **`keel stop` 终于能停掉前台起的实例（issue #1038）**：以前 `stop` 只对系统服务（launchd/systemd/登录自启）下手，`keel start` 前台跑的实例根本没有 supervisor 可停——命令照样打印「已停止」，端口却一直被占着。现在 `stop` 不看实例是谁拉起来的：先经控制 socket 让进程自己走正常 shutdown（新增 `stop` 控制命令），够不着再按端口兜底，且**先用 `/api/health` 认身份**，端口上是别的程序就不动手；服务托管先摘掉（防 KeepAlive 复活）。什么也没跑时如实回「没有运行中的实例」，不再谎报。前台实例 `keel restart` 会明确告知「没有 supervisor 可拉起，回原终端 Ctrl+C 后重跑」，Linux 上 `keel status` 对未安装的 unit 也不再抛 systemctl 报错。
 
 ## [0.129.0] - 2026-12-02
 
