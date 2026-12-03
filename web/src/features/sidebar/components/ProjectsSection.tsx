@@ -7,12 +7,14 @@ import {
 	type ReactNode,
 	type RefObject,
 	type SetStateAction,
+	useState,
 } from "react";
 import { createPortal } from "react-dom";
 import {
 	FiCheck,
 	FiChevronDown,
 	FiChevronLeft,
+	FiDownload,
 	FiEdit2,
 	FiFolder,
 	FiHardDrive,
@@ -32,6 +34,7 @@ import { AgentBotsSection } from "../../../components/AgentBotsSection";
 import { DeviceGroupSection } from "../../../components/DeviceGroupSection";
 import { SUPPORTED_ENGINES } from "../../../components/EnginePicker";
 import { HalfRingSpinner } from "../../../components/HalfRingSpinner";
+import { ImportConversationsModal } from "../../../components/ImportConversationsModal";
 import { focusComposer } from "../../../composer-bridge";
 import type { ConvRowItem } from "../../../conv-groups";
 import { useT } from "../../../i18n";
@@ -224,6 +227,7 @@ export function ProjectsSection({
 	renderPluginRunning,
 }: ProjectsSectionProps) {
 	const t = useT();
+	const [importOpen, setImportOpen] = useState(false);
 
 	return (
 		<>
@@ -354,6 +358,15 @@ export function ProjectsSection({
 								document.body,
 							)}
 					</div>
+					<button
+						type="button"
+						className="lp-section-action lp-c-icon-btn"
+						title={t("conversationImport.actionTip")}
+						aria-label={t("conversationImport.action")}
+						onClick={() => setImportOpen(true)}
+					>
+						<FiDownload />
+					</button>
 					<button
 						type="button"
 						className={`lp-section-action lp-c-icon-btn${searchOpen || filterText ? " active" : ""}`}
@@ -973,6 +986,17 @@ export function ProjectsSection({
 					selectedRoomId={activeGroupId}
 					hideWhenEmpty
 					autoHeight
+				/>
+			)}
+			{importOpen && (
+				<ImportConversationsModal
+					cwd={currentCwd || cwd}
+					preferredEngine={engine}
+					onClose={() => setImportOpen(false)}
+					onImported={(target) => {
+						// 导入是「服务端写盘」：列表刷新仍走既有的 list_sessions 单一路径（各引擎自己重读历史）。
+						requestSessions({ type: "list_sessions", path: target });
+					}}
 				/>
 			)}
 		</>

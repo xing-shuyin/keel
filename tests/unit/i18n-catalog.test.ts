@@ -44,6 +44,7 @@ describe("i18n catalog", () => {
 			"agent-bots",
 			"canvas",
 			"canvas-runtime",
+			"conversation-import",
 			"desktop",
 			"native-cli-session",
 		]);

@@ -6,6 +6,8 @@ import canvasZh from "./messages/canvas/zh.json";
 import canvasEn from "./messages/canvas/en.json";
 import canvasRuntimeZh from "./messages/canvas-runtime/zh.json";
 import canvasRuntimeEn from "./messages/canvas-runtime/en.json";
+import conversationImportZh from "./messages/conversation-import/zh.json";
+import conversationImportEn from "./messages/conversation-import/en.json";
 import nativeCliSessionZh from "./messages/native-cli-session/zh.json";
 import nativeCliSessionEn from "./messages/native-cli-session/en.json";
 
@@ -66,6 +68,7 @@ export const { zh, en } = createCatalog([
 	{ name: "agent-bots", zh: agentBotsZh, en: agentBotsEn },
 	{ name: "canvas", zh: canvasZh, en: canvasEn },
 	{ name: "canvas-runtime", zh: canvasRuntimeZh, en: canvasRuntimeEn },
+	{ name: "conversation-import", zh: conversationImportZh, en: conversationImportEn },
 	{ name: "desktop", zh: desktopZh, en: desktopEn },
 	{ name: "native-cli-session", zh: nativeCliSessionZh, en: nativeCliSessionEn },
 ]);

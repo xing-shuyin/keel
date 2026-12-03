@@ -9,6 +9,7 @@
 - [手机系统通知与多设备](#手机系统通知与多设备)
 - [桌面通知定位对话](#桌面通知定位对话)
 - [侧栏历史会话加载](#侧栏历史会话加载)
+- [导入其他引擎对话（#1053）](#导入其他引擎对话1053)
 - [项目（工作区）排序](#项目工作区排序)
 - [工作树入口](#工作树入口)
 - [对话协作工具兼容](#对话协作工具兼容)
@@ -60,6 +61,20 @@ React + Capacitor 手机客户端、Hub 账号隔离推送与设备切换见 [`m
 会话 ID、sessionId 与文件路径关联到同一位置，保证活动/历史表示切换、重新打开或过户后保留顺序。子代理保持父子树（含工作树子代理），向子代理直接发送消息时整体提升所属父树。顺序只保存在页面内存，不写入存储；项目排位见「项目（工作区）排序」。
 
 **一份转录只允许一个持有者（issue #1040）**：`ConversationRegistry`（`packages/keel/src/kernel/conversation/registry.ts`★）的 `sessionFile → 对话 id` 索引是单槽映射，`add()` 遇到「同一份转录已由一条**活着**的对话（`acceptsTurns`）持有」时 fail-closed 抛错，不再静默摘掉旧对话的 `sessionFile` —— 那会留下「一行空壳 + 一行顶着默认标题的副本」，用户看到的就是一条对话裂成几条。要重开的路径先 `bySessionFile()` 复用：`switchSession` 的 `openTarget` 既查复用，又按转录路径记一份**在飞表**（查空 → 读 header 的 await 窗口里，第二个请求等第一个落定再复用）；连接期恢复最近会话同样先查。`bindSessionFile` 仍返回被顶掉的对话 id，`onSessionFile`（会话实体报回转录路径）据此发 warning，而不是无声无息。回归：`tests/unit/core-domain-sessions-open-inflight.test.ts`、`tests/unit/core-kernel-conversation.test.ts`。
+
+## 导入其他引擎对话（#1053）
+
+**事实源**：扫描/解析/落盘单源 `server/conversation-import/index.ts`★（`scanImportCandidates` / `applyConversationImport`）、引擎适配器 `server/conversation-import/engines/{claude,codex,agy,opencode,dsh}.ts`★、正文清洗与消息收集 `server/conversation-import/messages.ts`★、HTTP 端点 `server/conversation-import-routes.ts`、入口与面板 `web/src/components/ImportConversationsModal.tsx`（按钮在 `web/src/features/sidebar/components/ProjectsSection.tsx` 顶栏）。
+
+- **只导入「本机另有一份转录」的引擎**：claude / codex / agy / opencode / dsh 各有一个适配器（`ImportSource`：`available` / `list` / `read`）。`pi` 与 `durable` 不在其中——它们的会话本来就落在 keel 自己的目录，导入等于复制自己。新增引擎只加一个适配器 + 在 `SOURCES` 注册一行，路由与面板自动跟上。
+- **落点由引擎自己决定**：导入写进 `dataDir/universal-sessions/<engine>/<cwd-hash>/<id>.json`，`cwd` 取自转录本身（agy 的 `workspace_uris`、claude 每条记录的 `cwd`、codex 的 `session_meta.cwd`、opencode 的 `session.directory`、dsh 的首行 `session.cwd`）。**不许**写到「当前打开的项目」：引擎原生 resume 靠「同目录 + 原生会话 ID」定位转录，写错目录等于断链。
+- **保留 `driverSessionId`**：导入后沿用引擎原生会话 ID，在 keel 里接着聊仍走该引擎自己的续接（issue #1053 的做法）。
+- **去重只认原生 ID**：同一引擎同目录下已有 `driverSessionId` 相同的对话 → `status: "same"`（不动）/ `"behind"`（引擎侧更晚，覆盖正文但沿用 id、标题、置顶）/ 无 → `"new"`（新建）。
+- **扫描要便宜**：`list` 只 peek（claude/codex/agy/dsh 读到首条用户文本就停；opencode/agy 直接查 SQLite 索引），整份解析只发生在 `read()`。`node:sqlite` 不可用或引擎正持写锁时该引擎显示「没有本地记录」，绝不写对方的库。
+- **只导人话**：`messages.ts` 统一筛掉 Codex 的 AGENTS.md/环境注入、DSH 的 `system-reminder`、agy 的 `<USER_REQUEST>` 信封外的元数据，以及 keel 自己的 Inline Markers 前导横幅；工具结果按 `role: "toolResult"` + `toolCallId` 落，单条输出截断到 4k 字。
+- **刷新仍走既有路径**：导入是「服务端写盘」，面板完成后发一条普通 `list_sessions`（带 `path`）让各引擎按自己口径重读历史，左栏顺序/归属/身份判定不变。
+
+验证：`tests/unit/conversation-import.test.ts`（claude/codex/dsh 映射、正文清洗、`new → same → behind` 与原地刷新）、`tests/unit/conversation-import-sqlite.test.ts`（agy/opencode 的 SQLite 索引；无 `node:sqlite` 时整组跳过）。
 
 ## 项目（工作区）排序
 
@@ -147,6 +162,7 @@ pi 的 `schedule` 创建任务时单独持久化创建来源（稳定 SDK 会话
 - **数据只从转录来**：任务状态变化时宿主落一条 `customType: "background-task-notification"` 的 custom 消息（`display: true`，正文给人/模型看，`details.job` 是同一时刻的 **`BgJobRow`**），并把任务快照写进 `bash({background:true})` / `bg_task` 的工具结果 `details.job` / `details.jobs`。宿主不扫 `<dataDir>/bg-tasks` 自己另算：这两样就是可回放的唯一事实源，刷新/重连/重开对话后任务列表原样回来。
 - **运行中 / 终态都要能管**：运行中的行有**停止**键（发 `kill_background_server` + `job:<id>` token，仅当条目带了 `taskId`）；终态的行有**清除**键（`forget`，只隐藏不杀进程）。通知不是 notice 帧就能了事 —— notice 不会进转录，面板看不见。
 - **正文永不裸露**：`Message.tsx` 对该 customType 走专属分支，渲染成「任务名 + id + 状态 + 输出文件」卡片；`<task-id>`/`<guidance>` 之类标签一个都不进 DOM（展开才显示 `summary`/`guidance` 原文）。解析失败（缺 `task-id` 等）时返回 `null`，原文照旧显示——宁可难看，不可假装看懂。
+- **「一条消息 → 条目」只有一个入口**：`bg-task-registry.ts` 的 `bgTaskEntriesFromMessage()`（先按形状读 `details.job` / `details.jobs`，再退回老插件的 `details.task` 与正文解析）。聊天卡与面板/底栏必须都走它 —— 曾经聊天卡自己调 `bgTaskFromMessage()`（只认插件快照与 `<background-task-notification>` XML 正文），而 keel 自己的终态通知正文是 `[Background job …]` + `details.job`，两样都认不出 → 卡片不渲染、正文里的 `Last output:`（20 行日志尾巴）原样摊在对话里。教训：判据是**载荷形状**，而「哪条消息是任务通知」的归一也只能有一份。
 - **状态词表单源**：`bg-task-list.ts` 的 `normalizeBgTaskStatus` 同时认列表里的 `done`/`error`/`stopped` 与快照里的 `completed`/`failed`/`killed`；认不出的状态不当任务。
 - **底栏口径**：`host:tasks` 徽标 = 常驻服务（`bgServers`）+ 运行中的插件任务 + **未清除**的终态任务。运行中永远可见；终态要用户显式清除（逐条 × 或「清除已结束」）才从列表与徽标消失，与插件终端的 `/bg-clear` 同语义。清除记录按对话存在 `pi-web-ui:bg-tasks-cleared:<conversationId>`（单对话上限 200 条），不进服务端设置、不进协议。
 - **后到者赢**：同一 `task-id` 后发生的证据覆盖先发生的（`bg_run` 的 running → 终态通知），所以运行中到终态的状态切换不需要任何额外状态机。

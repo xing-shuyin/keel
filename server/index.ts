@@ -53,6 +53,7 @@ import { basename, delimiter, isAbsolute, join, resolve, sep } from "node:path";
 import { homedir } from "node:os";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { registerTtsRoutes } from "./tts-routes.js";
+import { registerConversationImportRoutes } from "./conversation-import-routes.js";
 import express, { type Response } from "express";
 import { mobileCors, mobileOriginAuthorized } from "./mobile-origin.js";
 import { createMobilePushService } from "./mobile-push.js";
@@ -851,6 +852,7 @@ app.post("/__pi/session/revoke", (req, res) => {
 
 mobilePush.registerRoutes(app);
 registerTtsRoutes(app);
+registerConversationImportRoutes(app, { dataDir: DATA_DIR });
 registerCanvasMediaRoutes(app, DATA_DIR);
 
 // Shared state store already initialized above before CWD resolution.
