@@ -15,6 +15,7 @@ import { calibrateSessionLeaf } from "../../session-branch.js";
 import { conversationTitle } from "../../agent-formatters.js";
 import type { TurnCapableSession } from "../../contracts/session.js";
 import type { PromptRenderBinding } from "../../contracts/prompt-render.js";
+import { isRemoteWorkspaceUri, resolveWorkspaceSessionDir } from "../../remote-workspace.js";
 import { createPromptRenderExtension } from "./prompt-render.js";
 
 export interface OpenSessionOptions {
@@ -169,7 +170,7 @@ export async function createBranchFile(options: BranchFileOptions): Promise<stri
  * 并把问题降级成 `modelFallbackMessage`，真正报错发生在跑第一轮时。
  */
 export async function openTurnSession(opts: OpenSessionOptions): Promise<OpenedSession> {
-	const cwd = resolve(opts.cwd);
+	const cwd = resolve(isRemoteWorkspaceUri(opts.cwd) ? resolveWorkspaceSessionDir(undefined, opts.cwd) : opts.cwd);
 	const agentDir = resolve(opts.agentDir);
 	const sessionFile = opts.sessionFile === undefined ? undefined : resolve(opts.sessionFile);
 

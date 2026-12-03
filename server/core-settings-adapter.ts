@@ -291,6 +291,7 @@ function computePromptSnapshot(
 			skillsCatalogBudget: settings.skillsCatalogBudget,
 		};
 
+		const isRemote = isRemoteWorkspaceUri(realCwd);
 		const texts = resolveSectionTexts(inputs);
 		const rendered = target?.skipGlobalPrompt
 			? renderPromptTemplate("{{tools}}\n\n{{skills}}\n\n{{cwd}}", texts, undefined)
@@ -301,12 +302,13 @@ function computePromptSnapshot(
 					preset,
 					disabledToolCount: effectiveDisabledAgentTools(settings).length,
 					isLazy: lazyOn,
+					isRemote,
 					hasSkills: effectiveSkills.length > 0,
 					hasSkillsFullText: (settings.skillsFullText?.length ?? 0) > 0,
 				});
 
 		const constraints = buildPlatformConstraints({
-			remoteCwd: isRemoteWorkspaceUri(realCwd) ? realCwd : undefined,
+			remoteCwd: isRemote ? realCwd : undefined,
 			planMode: false,
 			delegateMode: false,
 			planPrompt: { mode: settings.planModePromptMode, custom: settings.planModePrompt },
@@ -327,7 +329,8 @@ function computePromptSnapshot(
 function renderTurnPrompt(options: CoreSettingsAdapterOptions, input: PromptRenderInput): string | undefined {
 	const settings = options.stateStore.getSettings(options.clientId);
 	const botExecution = getBotExecution(input.clientId) ?? (input.botId ? getBotChatCapability(input.botId) : undefined);
-	if (!botExecution && !lazyEffectiveOf(settings)) return undefined;
+	const isRemote = isRemoteWorkspaceUri(restoreWorkspaceUriFromSessionDir(input.cwd));
+	if (!botExecution && !lazyEffectiveOf(settings) && !isRemote) return undefined;
 	const session = sessionOfConversation(options, input.conversationId);
 	if (!session) return undefined;
 	if (botExecution) {

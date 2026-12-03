@@ -2144,7 +2144,7 @@ function ensureEngine(engine: EngineId): EngineService {
 				}),
 			// 远程工作区里的内置写/编辑工具要用 SFTP：只有宿主知道怎么建这些操作。
 			terminalManager: ({ emit, cwd, lang }) => new TerminalManager(emit, cwd, lang),
-			remoteOpsOf: (cwd) => (isRemoteWorkspaceUri(cwd) ? createRemoteSdkOperations(cwd) : undefined),
+			remoteOpsOf: (cwd) => createRemoteSdkOperations(cwd) ?? undefined,
 			settingsFrame: (sinks) =>
 				createCoreSettingsAdapter({
 					...sinks,

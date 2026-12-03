@@ -2,6 +2,7 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type {
+	BashOperations,
 	EditOperations,
 	FindOperations,
 	LsOperations,
@@ -26,6 +27,7 @@ import {
  *
  * 与 SDK 默认实现对齐的取舍见 `docs/architecture-remote-workspace.md`。
  */
+const BASH_CONTRACT: Record<keyof Required<BashOperations>, true> = { exec: true };
 const READ_CONTRACT: Record<keyof Required<ReadOperations>, true> = {
 	readFile: true,
 	access: true,
@@ -55,6 +57,7 @@ describe("远程 SSH 桥接 ops 必须覆盖 SDK 契约的全部成员", () => {
 		const ops = createRemoteSdkOperations(resolveWorkspaceSessionDir(dataDir, REMOTE_URI));
 		expect(ops).not.toBeNull();
 		const cases: Array<[string, object, Record<string, true>]> = [
+			["bash", ops!.bash, BASH_CONTRACT],
 			["read", ops!.read, READ_CONTRACT],
 			["write", ops!.write, WRITE_CONTRACT],
 			["edit", ops!.edit, EDIT_CONTRACT],

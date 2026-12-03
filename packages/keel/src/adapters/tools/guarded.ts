@@ -1,6 +1,10 @@
 import {
 	createBashToolDefinition,
 	createEditToolDefinition,
+	createFindToolDefinition,
+	createGrepToolDefinition,
+	createLsToolDefinition,
+	createReadToolDefinition,
 	createWriteToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
@@ -8,7 +12,7 @@ import { Type } from "typebox";
 import { withToolGuard, makeLateToolGuard, type AskApprovalFn, type ToolGuardHook } from "../../tool-guards.js";
 import type { ApprovalRule } from "../../approval-rules.js";
 import type { ServerLang } from "../../i18n.js";
-import type { RemoteSdkOperationsFactory } from "../../contracts/remote-ops.js";
+import type { RemoteSdkOperations, RemoteSdkOperationsFactory } from "../../contracts/remote-ops.js";
 import type { BackgroundPort, BashAbortRegistry } from "../../contracts/background.js";
 
 const BASH_TOOL_PARAMETERS = Type.Object({
@@ -85,7 +89,10 @@ export function createGuardedBuiltinTools(
 ): ToolDefinition[] {
 	// 远程工作区要用 SSH/SFTP 的文件操作（宿主注入）；非远程或没注入就走本地实现（老树同口径）。
 	const remoteOps = options.remoteOpsOf?.(options.cwd);
-	const baseBash = createBashToolDefinition(options.cwd);
+	const baseBash = createBashToolDefinition(
+		options.cwd,
+		remoteOps?.bash ? { operations: remoteOps.bash as never } : undefined,
+	);
 	const bash: ToolDefinition = {
 		...(baseBash as ToolDefinition),
 		parameters: BASH_TOOL_PARAMETERS,
@@ -180,9 +187,12 @@ export function createGuardedBuiltinTools(
 	};
 	const write = createWriteToolDefinition(
 		options.cwd,
-		remoteOps ? { operations: remoteOps.write as never } : undefined,
+		remoteOps?.write ? { operations: remoteOps.write as never } : undefined,
 	);
-	const edit = createEditToolDefinition(options.cwd, remoteOps ? { operations: remoteOps.edit as never } : undefined);
+	const edit = createEditToolDefinition(
+		options.cwd,
+		remoteOps?.edit ? { operations: remoteOps.edit as never } : undefined,
+	);
 	// 插件守卫只在宿主装了 `toolGuard` 时才包一层：没装 = 连包装都不加（不为「空守卫」付一层 await）。
 	const guard = options.guard ? makeLateToolGuard(options.guard) : undefined;
 	const common = {
@@ -208,6 +218,37 @@ export function createGuardedBuiltinTools(
 		withToolGuard(write as ToolDefinition, { ...common, toolName: "write" }),
 		withToolGuard(edit as ToolDefinition, { ...common, toolName: "edit" }),
 	];
+}
+
+export function createRemoteReadonlyBuiltinTools(
+	cwd: string,
+	remoteOps: RemoteSdkOperations | null | undefined,
+): ToolDefinition[] {
+	if (!remoteOps) return [];
+	const tools: ToolDefinition[] = [];
+	if (remoteOps.read) {
+		tools.push(createReadToolDefinition(cwd, { operations: remoteOps.read as never }) as ToolDefinition);
+	}
+	if (remoteOps.ls) {
+		tools.push(createLsToolDefinition(cwd, { operations: remoteOps.ls as never }) as ToolDefinition);
+	}
+	if (remoteOps.find) {
+		tools.push(createFindToolDefinition(cwd, { operations: remoteOps.find as never }) as ToolDefinition);
+	}
+	if (remoteOps.grepExecute) {
+		const grepExecute = remoteOps.grepExecute;
+		const baseGrep = createGrepToolDefinition(cwd);
+		tools.push({
+			...(baseGrep as ToolDefinition),
+			execute: async (_toolCallId, params, signal) => {
+				if (signal?.aborted) throw new Error("Operation aborted");
+				const text = await grepExecute((params ?? {}) as Parameters<typeof grepExecute>[0]);
+				if (signal?.aborted) throw new Error("Operation aborted");
+				return { content: [{ type: "text", text }], details: undefined } as never;
+			},
+		});
+	}
+	return tools;
 }
 
 export const GUARDED_BUILTIN_NAMES = ["bash", "write", "edit"] as const;

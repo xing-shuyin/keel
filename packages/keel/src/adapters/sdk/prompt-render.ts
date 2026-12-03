@@ -1,5 +1,6 @@
 import type { InlineExtension, ToolInfo } from "@earendil-works/pi-coding-agent";
 import type { PromptRenderBinding } from "../../contracts/prompt-render.js";
+import { isRemoteWorkspaceUri, restoreWorkspaceUriFromSessionDir } from "../../remote-workspace.js";
 import { ALL_AGENT_TOOL_ENTRIES } from "../../tool-catalog.js";
 
 /**
@@ -28,7 +29,8 @@ export function createPromptRenderExtension(binding: PromptRenderBinding): Inlin
 				});
 				const botId = typeof binding.botId === "function" ? binding.botId() : binding.botId;
 				const isBot = Boolean(botId) || binding.clientId.startsWith("device-task-");
-				if (!tools && !isBot) return undefined;
+				const isRemote = isRemoteWorkspaceUri(restoreWorkspaceUriFromSessionDir(ctx.cwd));
+				if (!tools && !isBot && !isRemote) return undefined;
 				const rendered = binding.port.render({
 					cwd: ctx.cwd,
 					clientId: binding.clientId,

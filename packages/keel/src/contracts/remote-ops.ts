@@ -6,12 +6,21 @@
  * 只把这个可选能力透传进去；宿主没注入就退化成纯本地工具（老树在非远程 cwd 下也是这样）。
  */
 export interface RemoteSdkOperations {
-	/** 覆盖 `write` 工具的文件操作（`createWriteToolDefinition(cwd, { operations })`）。 */
+	bash?: unknown;
 	write?: unknown;
-	/** 覆盖 `read` 工具的文件操作。 */
 	read?: unknown;
-	/** 覆盖 `edit` 工具的文件操作。 */
 	edit?: unknown;
+	ls?: unknown;
+	find?: unknown;
+	grepExecute?: (params: {
+		pattern: string;
+		path?: string;
+		glob?: string;
+		ignoreCase?: boolean;
+		literal?: boolean;
+		context?: number;
+		limit?: number;
+	}) => Promise<string>;
 }
 
 /** 按 cwd 取远程操作；返回 `undefined`/`null` = 这不是远程工作区（用本地实现）。 */

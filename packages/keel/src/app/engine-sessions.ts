@@ -10,13 +10,15 @@ import {
 import { createProjectMemory } from "../domains/models/index.js";
 import { withChatModeGates } from "../adapters/sdk/chat-mode.js";
 import { createAskQuestionTool } from "../adapters/tools/ask-question.js";
-import { createGuardedBuiltinTools } from "../adapters/tools/guarded.js";
+import { createGuardedBuiltinTools, createRemoteReadonlyBuiltinTools } from "../adapters/tools/guarded.js";
 import { makeBgTaskTool } from "../adapters/tools/bg-task.js";
 import { makePatchTool } from "../adapters/tools/patch.js";
 import { makeBrowserPageTool } from "../browser-page-tool.js";
 import type { PageCallFn } from "../contracts/page.js";
 import { wrapPatchToolWithPermission, type AskApprovalFn, type ToolGuardHook } from "../tool-guards.js";
 import { approvalSuppressionReason } from "../tool-approval.js";
+import { isToolSupportedOnPlatform } from "../tool-catalog.js";
+import { isRemoteWorkspaceUri, resolveWorkspaceSessionDir } from "../remote-workspace.js";
 import { LOAD_TOOLS_TOOL_NAME } from "../tool-names.js";
 import type { BashKills } from "../domains/background/index.js";
 import { gateConversationPreset } from "./preset-handlers.js";
@@ -298,6 +300,7 @@ export function createEngineSessionRegistry(deps: EngineSessionDeps): SessionReg
 		});
 		const created = (registry = new SessionRegistry({
 			agentDir: deps.agentDir,
+			dataDir: deps.stateStore.dataDir,
 			// 扩展的 UI 上下文：子代理用 headless（dialog 立刻 null、不等浏览器），真对话用浏览器那份。
 			uiContextOf: (conv) =>
 				deps.getFaces().uiBridge?.uiContextFor(conv.meta.kind === "subagent" ? undefined : conv.id),
@@ -307,101 +310,112 @@ export function createEngineSessionRegistry(deps: EngineSessionDeps): SessionReg
 			 * 再用 `setActiveToolsByName` 决定本次哪些活跃」——注册时就按设置减法的活，会让后来才被允许的
 			 * 工具永远无法激活。平台不支持的工具不注册（否则会在错的系统上被门控放行）。
 			 */
-			toolsFor: () => {
-				const inventory = resolveToolLoadout({ switches: { disabledAgentTools: [] } }).tools;
+			toolsFor: (conv) => {
+				const remote = isRemoteWorkspaceUri(conv.meta.cwd);
+				const inventory = resolveToolLoadout({
+					switches: { disabledAgentTools: [] },
+					...(remote ? { platformSupported: (name) => name !== "powershell" && isToolSupportedOnPlatform(name) } : {}),
+				}).tools;
 				return gating.lazyOn() ? [...inventory, LOAD_TOOLS_TOOL_NAME] : inventory;
 			},
-			customToolsFor: (conv) => [
-				...withChatModeGates(
-					[
-						createAskQuestionTool({
-							waiter: {
-								askUser: (questions, signal) => {
-									const currentClientId = conv.meta.clientId;
-									const targetWaiter =
-										(typeof currentClientId === "string" && currentClientId.length > 0
-											? deps.findAskWaiter?.(currentClientId)
-											: undefined) ?? deps.askWaiter;
-									return targetWaiter.askUser(questions, signal, conv.id);
+			customToolsFor: (conv) => {
+				const toolCwd = isRemoteWorkspaceUri(conv.meta.cwd)
+					? resolveWorkspaceSessionDir(deps.stateStore.dataDir, conv.meta.cwd)
+					: conv.meta.cwd;
+				const remoteOps = deps.remoteOpsOf?.(toolCwd);
+				return [
+					...withChatModeGates(
+						[
+							createAskQuestionTool({
+								waiter: {
+									askUser: (questions, signal) => {
+										const currentClientId = conv.meta.clientId;
+										const targetWaiter =
+											(typeof currentClientId === "string" && currentClientId.length > 0
+												? deps.findAskWaiter?.(currentClientId)
+												: undefined) ?? deps.askWaiter;
+										return targetWaiter.askUser(questions, signal, conv.id);
+									},
 								},
-							},
-							conversationId: conv.id,
-						}),
-						...(deps.subagents?.() ? [deps.subagents()!.toolFor(() => conv.id)] : []),
-						...sessionTools(conv),
-						// `browser_page` 的定义在内核；`browser_script` / `browser_design` 的定义在宿主，
-						// 三件走同一支 `pageCallOf(conv)`（宿主那两件由 `hostOwnedTools` 挂）。
-						makeBrowserPageTool({ pageCall: pageCallOf(conv) }, conv.id),
-						...(() => {
-							try {
-								const mgr = deps.getFaces().terminalOf?.(conv.id, conv.meta.cwd) as
-									{ persistentTools?: (cwd: string, lang?: () => string) => unknown[] } | undefined;
-								return mgr?.persistentTools?.(conv.meta.cwd, () => deps.langOf(deps.clientId)) ?? [];
-							} catch {
-								return [];
-							}
-						})(),
-						...createGuardedBuiltinTools({
-							cwd: deps.cwd,
-							...(deps.remoteOpsOf ? { remoteOpsOf: deps.remoteOpsOf } : {}),
-							getLang: () => deps.langOf(deps.clientId),
-							getRules: getApprovalRules,
-							isApprovalEnabled,
-							conversationId: () => conv.id,
-							bashKills: deps.bashKills,
-							background: () => deps.getFaces().background,
-							guard: deps.toolGuard,
-							askApproval: askApprovalFor(conv),
-						}),
-						makeBgTaskTool({ background: () => deps.getFaces().background }),
-						/**
-						 * `patch` 是宿主工具（SDK 没内置它）：不注册就永远不能在活跃集里出现，
-						 * 而它又是按需加载的典型样例（名单里最常被加载的一个）。
-						 */
-						wrapPatchToolWithPermission(
-							makePatchTool({
-								cwd: conv.meta.cwd,
-								lang: () => deps.langOf(deps.clientId),
-								// 实时诊断只转发宿主的查询（语言服务器子进程在宿主叶子里，内核不 spawn）。
-								...(deps.lsp?.liveDiagnostics ? { liveDiagnostics: deps.lsp.liveDiagnostics } : {}),
+								conversationId: conv.id,
 							}),
-							conv.meta.cwd,
-							() =>
-								deps.presets.permissionOf(conv.id) ??
-								deps.stateStore.getSettingsSnapshot(deps.clientId).defaultPermissionPreset ??
-								DEFAULT_PERMISSION_PRESET,
-							() => [...deps.getRuntime().roots],
-							() => deps.langOf(deps.clientId),
-							askApprovalFor(conv),
-							() => conv.id,
-							getApprovalRules,
-							isApprovalEnabled,
-						),
-						// 宿主工具（`lsp` / `agent_bot` / `schedule`，定义归宿主）：与 `patch` 同一批门控。
-						...hostOwnedTools(conv),
-						...deps.pluginTools.defsFor(deps.clientId, conv.id, deps.pluginToolFilter(deps.clientId, conv)),
-					],
-					{
-						planMode: () => deps.chatModes.planModeOf(conv.id),
-						delegateMode: () => deps.chatModes.delegateModeOf(conv.id),
-						getLang: () => deps.langOf(deps.clientId),
-						readOnlyContext: () => {
-							const s = deps.stateStore.getSettingsSnapshot(deps.clientId);
-							return {
-								trustedReadOnlyTools: s.trustedReadOnlyTools?.length ? new Set(s.trustedReadOnlyTools) : undefined,
-								trustedReadOnlyPlugins: s.trustedReadOnlyPlugins?.length
-									? new Set(s.trustedReadOnlyPlugins)
-									: undefined,
-							};
+							...(deps.subagents?.() ? [deps.subagents()!.toolFor(() => conv.id)] : []),
+							...sessionTools(conv),
+							// `browser_page` 的定义在内核；`browser_script` / `browser_design` 的定义在宿主，
+							// 三件走同一支 `pageCallOf(conv)`（宿主那两件由 `hostOwnedTools` 挂）。
+							makeBrowserPageTool({ pageCall: pageCallOf(conv) }, conv.id),
+							...(() => {
+								try {
+									const mgr = deps.getFaces().terminalOf?.(conv.id, conv.meta.cwd) as
+										{ persistentTools?: (cwd: string, lang?: () => string) => unknown[] } | undefined;
+									return mgr?.persistentTools?.(conv.meta.cwd, () => deps.langOf(deps.clientId)) ?? [];
+								} catch {
+									return [];
+								}
+							})(),
+							...createGuardedBuiltinTools({
+								cwd: toolCwd,
+								...(remoteOps ? { remoteOpsOf: () => remoteOps } : {}),
+								getLang: () => deps.langOf(deps.clientId),
+								getRules: getApprovalRules,
+								isApprovalEnabled,
+								conversationId: () => conv.id,
+								bashKills: deps.bashKills,
+								background: () => deps.getFaces().background,
+								guard: deps.toolGuard,
+								askApproval: askApprovalFor(conv),
+							}),
+							...createRemoteReadonlyBuiltinTools(toolCwd, remoteOps),
+							makeBgTaskTool({ background: () => deps.getFaces().background }),
+							/**
+							 * `patch` 是宿主工具（SDK 没内置它）：不注册就永远不能在活跃集里出现，
+							 * 而它又是按需加载的典型样例（名单里最常被加载的一个）。
+							 */
+							wrapPatchToolWithPermission(
+								makePatchTool({
+									cwd: conv.meta.cwd,
+									lang: () => deps.langOf(deps.clientId),
+									// 实时诊断只转发宿主的查询（语言服务器子进程在宿主叶子里，内核不 spawn）。
+									...(deps.lsp?.liveDiagnostics ? { liveDiagnostics: deps.lsp.liveDiagnostics } : {}),
+								}),
+								conv.meta.cwd,
+								() =>
+									deps.presets.permissionOf(conv.id) ??
+									deps.stateStore.getSettingsSnapshot(deps.clientId).defaultPermissionPreset ??
+									DEFAULT_PERMISSION_PRESET,
+								() => [...deps.getRuntime().roots],
+								() => deps.langOf(deps.clientId),
+								askApprovalFor(conv),
+								() => conv.id,
+								getApprovalRules,
+								isApprovalEnabled,
+							),
+							// 宿主工具（`lsp` / `agent_bot` / `schedule`，定义归宿主）：与 `patch` 同一批门控。
+							...hostOwnedTools(conv),
+							...deps.pluginTools.defsFor(deps.clientId, conv.id, deps.pluginToolFilter(deps.clientId, conv)),
+						],
+						{
+							planMode: () => deps.chatModes.planModeOf(conv.id),
+							delegateMode: () => deps.chatModes.delegateModeOf(conv.id),
+							getLang: () => deps.langOf(deps.clientId),
+							readOnlyContext: () => {
+								const s = deps.stateStore.getSettingsSnapshot(deps.clientId);
+								return {
+									trustedReadOnlyTools: s.trustedReadOnlyTools?.length ? new Set(s.trustedReadOnlyTools) : undefined,
+									trustedReadOnlyPlugins: s.trustedReadOnlyPlugins?.length
+										? new Set(s.trustedReadOnlyPlugins)
+										: undefined,
+								};
+							},
 						},
-					},
-				),
-				// `load_tools` 只在按需加载真的生效时注册（开关开 + 名单非空）：关着时它连库存都不在，
-				// 活跃集与模型请求的 tools 数组里也永远不会出现。
-				...(gating.lazyOn() ? [gating.loadToolsToolFor(conv)] : []),
-				// Bot 执行专属工具（`device_collab`）：老实现 `...(botExecution ? [makeDeviceCollabTool()] : [])`。
-				...(botFaceOf(conv)?.tools() ?? []),
-			],
+					),
+					// `load_tools` 只在按需加载真的生效时注册（开关开 + 名单非空）：关着时它连库存都不在，
+					// 活跃集与模型请求的 tools 数组里也永远不会出现。
+					...(gating.lazyOn() ? [gating.loadToolsToolFor(conv)] : []),
+					// Bot 执行专属工具（`device_collab`）：老实现 `...(botExecution ? [makeDeviceCollabTool()] : [])`。
+					...(botFaceOf(conv)?.tools() ?? []),
+				];
+			},
 			/** 模式开关拨完之后的重放（老实现 `setPlanMode` / `setDelegateMode` → `applyToolGating`）。 */
 			/**
 			 * 门控重放：模式开关（setPlanMode / setDelegateMode）与设置变更（宿主 applyToolGating）共用同一份。

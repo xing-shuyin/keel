@@ -201,6 +201,25 @@ describe("openTurnSession：新建会话", () => {
 		const fromServicesArg = sdk.createAgentSessionFromServices.mock.calls[0][0] as { tools?: string[] };
 		expect(fromServicesArg.tools).toEqual(["read", "bash", "hindsight_recall", "web_search", "conversation"]);
 	});
+
+	it("收到原始 ssh:// URI 时先映射为本地镜像目录，避免 Windows path.resolve 拼出非法路径", async () => {
+		const tempDataDir = await makeTempDir("keel-ssh-opener-");
+		const agentDir = await makeTempDir();
+		const prevDataDir = process.env.KEEL_DATA_DIR;
+		process.env.KEEL_DATA_DIR = tempDataDir;
+		try {
+			const { mod, sdk } = await importOpener();
+			const remoteUri = "ssh://dev@198.51.100.30:22/srv/remote-app";
+			await mod.openTurnSession({ cwd: remoteUri, agentDir });
+
+			const passedCwd = sdk.createAgentSessionServices.mock.calls[0][0].cwd as string;
+			expect(passedCwd).not.toContain("ssh:");
+			expect(passedCwd.startsWith(resolve(tempDataDir, "remote-workspaces"))).toBe(true);
+		} finally {
+			if (prevDataDir === undefined) delete process.env.KEEL_DATA_DIR;
+			else process.env.KEEL_DATA_DIR = prevDataDir;
+		}
+	});
 });
 
 describe("openTurnSession：打开已有转录", () => {

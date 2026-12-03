@@ -1,9 +1,11 @@
 import type { Conversation } from "../kernel/conversation/index.js";
 import { openTurnSession, type OpenedSession } from "../adapters/sdk/index.js";
 import type { PromptRenderHost } from "../contracts/prompt-render.js";
+import { isRemoteWorkspaceUri, resolveWorkspaceSessionDir } from "../remote-workspace.js";
 
 export interface SessionRegistryOptions {
 	agentDir: string;
+	dataDir?: string;
 	/** 开会话时注册哪些工具；由装载域算出，注册表不做默认值。 */
 	toolsFor?(conversation: Conversation): readonly string[] | undefined;
 	/** 开会话时注册哪些自定义工具；由 app 层按对话装配。 */
@@ -107,9 +109,10 @@ export class SessionRegistry {
 			this.options.onClosed?.(conv.id);
 			throw new SessionUnavailableError(conv.id, this.disposed ? "disposed" : `phase ${conv.phase}`);
 		}
+		const rawCwd = options?.cwd ?? conv.meta.cwd;
+		const sessionCwd = isRemoteWorkspaceUri(rawCwd) ? resolveWorkspaceSessionDir(this.options.dataDir, rawCwd) : rawCwd;
 		const opened = await openTurnSession({
-			// 远程工作区的 SDK 会话目录与 cwd 分离（`cwd` 是 URI，会话落本地镜像目录）。
-			cwd: options?.cwd ?? conv.meta.cwd,
+			cwd: sessionCwd,
 			agentDir: this.options.agentDir,
 			sessionDir:
 				conv.meta.kind === "bot" && conv.meta.botId ? this.options.botSessionDir?.(conv.meta.botId) : undefined,

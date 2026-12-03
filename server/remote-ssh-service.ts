@@ -10,7 +10,13 @@ import { resolveDefaultPkgRoot } from "./plugin-updater.js";
 // shellQuotePosix 的单源在 shell-quote.ts；这里 re-export 是为了不让 6+ 个既有 import 点全部改一遍。
 import { shellQuotePosix } from "./shell-quote.js";
 import { IMAGE_SNIFF_BYTES, imageMimeOfExt, isAudioFile, previewKind, sniffImageMime } from "./text-sniff.js";
-import type { FindOperations, LsOperations, ReadOperations, WriteOperations } from "@earendil-works/pi-coding-agent";
+import type {
+	BashOperations,
+	FindOperations,
+	LsOperations,
+	ReadOperations,
+	WriteOperations,
+} from "@earendil-works/pi-coding-agent";
 import { openVersionedDoc, type VersionedDoc } from "./versioned-doc.js";
 import type {
 	RemoteSshDirItem,
@@ -167,6 +173,20 @@ export function createRemoteSdkOperations(localSessionDir: string) {
 				return false;
 			}
 		},
+		bash: {
+			exec: async (command, _cwd, opts) => {
+				const timeoutMs =
+					opts.timeout !== undefined && Number.isFinite(opts.timeout) && opts.timeout > 0
+						? opts.timeout * 1000
+						: undefined;
+				const res = await getSvc().execInWorkspace(remoteUri, command, {
+					signal: opts.signal,
+					timeoutMs,
+					onData: opts.onData,
+				});
+				return { exitCode: res.exitCode };
+			},
+		} satisfies BashOperations,
 		// SDK 的 ops 契约是可选项演进的（read 的 detectImageMimeType / createReadStream 都是可选）：
 		// 少实现一个不会报错，只会静默降级。所以每组都写 `satisfies` 声明被实现的契约，
 		// 可选项的覆盖由 tests/unit/remote-ops-contract.test.ts 按 SDK 类型逐成员校验。

@@ -4,7 +4,11 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { ToolGuardHook } from "../../packages/keel/src/tool-guards.js";
-import { createGuardedBuiltinTools, GUARDED_BUILTIN_NAMES } from "../../packages/keel/src/adapters/tools/guarded.js";
+import {
+	createGuardedBuiltinTools,
+	createRemoteReadonlyBuiltinTools,
+	GUARDED_BUILTIN_NAMES,
+} from "../../packages/keel/src/adapters/tools/guarded.js";
 
 type Executable = ToolDefinition & { execute: (...args: unknown[]) => Promise<unknown> };
 
@@ -190,5 +194,89 @@ describe("adapters/tools · 插件 pre/post 守卫真的跑（引擎钩子 svc.t
 		const file = join(root, "plain.txt");
 		await toolNamed(tools, "write").execute("call-5", { path: file, content: "ok" }, undefined, undefined, {} as never);
 		expect(readFileSync(file, "utf8")).toBe("ok");
+	});
+});
+
+describe("adapters/tools · 远程 SSH 工作区内置工具桥接", () => {
+	it("remoteOps.bash 注入后 bash 走远程 exec，不再碰本地工作目录", async () => {
+		const exec = vi.fn(
+			async (
+				command: string,
+				_cwd: string,
+				opts: { onData: (data: Buffer) => void; signal?: AbortSignal; timeout?: number },
+			) => {
+				opts.onData(Buffer.from(`remote:${command}\n`));
+				return { exitCode: 0 };
+			},
+		);
+		const tools = createGuardedBuiltinTools({
+			cwd: root,
+			remoteOpsOf: () => ({ bash: { exec } }),
+			getLang: () => "zh",
+			askApproval: vi.fn(async () => ({ decision: "approve" as const })),
+		});
+		const result = (await toolNamed(tools, "bash").execute(
+			"call-remote-bash",
+			{ command: "hostname", timeout: 15 },
+			undefined,
+			undefined,
+			{
+				cwd: root,
+				sessionManager: {
+					getSessionId: () => "s-remote",
+					getSessionName: () => undefined,
+					getSessionFile: () => undefined,
+				},
+			} as never,
+		)) as { content?: { text?: string }[] };
+
+		expect(exec).toHaveBeenCalledTimes(1);
+		expect(exec.mock.calls[0]?.[0]).toBe("hostname");
+		expect(result.content?.[0]?.text).toContain("remote:hostname");
+	});
+
+	it("createRemoteReadonlyBuiltinTools 为远程工作区提供 read/ls/find/grep，本地返回空数组", async () => {
+		expect(createRemoteReadonlyBuiltinTools(root, undefined)).toEqual([]);
+		expect(createRemoteReadonlyBuiltinTools(root, null)).toEqual([]);
+
+		const grepExecute = vi.fn(async () => "src/app.ts:1:hello");
+		const tools = createRemoteReadonlyBuiltinTools(root, {
+			read: {
+				readFile: vi.fn(async () => Buffer.from("remote-content\n")),
+				access: vi.fn(async () => {}),
+				detectImageMimeType: vi.fn(async () => null),
+			},
+			ls: {
+				exists: vi.fn(async () => true),
+				stat: vi.fn(async () => ({ isDirectory: () => true })),
+				readdir: vi.fn(async () => ["a.txt"]),
+			},
+			find: {
+				exists: vi.fn(async () => true),
+				glob: vi.fn(async () => ["a.txt"]),
+			},
+			grepExecute,
+		});
+
+		expect(tools.map((t) => t.name)).toEqual(["read", "ls", "find", "grep"]);
+
+		const readRes = (await toolNamed(tools, "read").execute(
+			"call-remote-read",
+			{ path: "/remote/file.txt" },
+			undefined,
+			undefined,
+			{} as never,
+		)) as { content?: { text?: string }[] };
+		expect(readRes.content?.[0]?.text).toContain("remote-content");
+
+		const grepRes = (await toolNamed(tools, "grep").execute(
+			"call-remote-grep",
+			{ pattern: "hello", path: "src" },
+			undefined,
+			undefined,
+			{} as never,
+		)) as { content?: { text?: string }[] };
+		expect(grepExecute).toHaveBeenCalledWith({ pattern: "hello", path: "src" });
+		expect(grepRes.content?.[0]?.text).toBe("src/app.ts:1:hello");
 	});
 });

@@ -49,6 +49,7 @@ export function shouldRenderMainCompose(opts: {
 	preset?: string;
 	disabledToolCount: number;
 	isLazy?: boolean;
+	isRemote?: boolean;
 	hasSkills?: boolean;
 	hasSkillsFullText?: boolean;
 }): boolean {
@@ -63,6 +64,7 @@ export function shouldRenderMainCompose(opts: {
 		preset !== "standard" ||
 		opts.disabledToolCount > 0 ||
 		opts.isLazy === true ||
+		opts.isRemote === true ||
 		opts.hasSkills === true ||
 		opts.hasSkillsFullText === true
 	);
@@ -77,6 +79,7 @@ export function renderMainCompose(
 		preset?: string;
 		disabledToolCount: number;
 		isLazy?: boolean;
+		isRemote?: boolean;
 		hasSkills?: boolean;
 		hasSkillsFullText?: boolean;
 	},
