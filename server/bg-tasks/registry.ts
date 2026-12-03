@@ -55,6 +55,8 @@ interface TaskRecord {
 	lastOutputAt: number;
 	timer: ReturnType<typeof setInterval> | null;
 	killReason?: KillReason;
+	/** 收场进行中（已写收场行、等日志流 flush）：挡住二次 `finalize`（close 与强制收场会撞车）。 */
+	closing?: boolean;
 	readCursor: number;
 	waiters: Array<(snap: BgTaskSnapshot) => void>;
 }
@@ -471,29 +473,36 @@ export class BgTaskRegistry {
 		extra: { exitCode?: number | null; signal?: string | null; error?: string } = {},
 	): void {
 		const snapshot = record.snapshot;
-		if (isTerminalStatus(snapshot.status)) return;
+		if (isTerminalStatus(snapshot.status) || record.closing) return;
+		record.closing = true;
 		if (record.timer) {
 			clearInterval(record.timer);
 			record.timer = null;
 		}
-		// 收场行必须在把状态改成终态**之前**写进日志（writeOutput 会拒绝终态后的写入）。
+		// 收场行必须在把状态改成终态**之前**写进日志（`writeOutput` 会拒绝终态后的写入）。
 		this.writeOutput(
 			record,
 			`\n[bg-task] ${status} exit=${extra.exitCode === null ? "null" : (extra.exitCode ?? "?")}\n`,
 		);
-		snapshot.status = status;
-		snapshot.endTime = this.now();
-		if (extra.exitCode !== undefined) snapshot.exitCode = extra.exitCode;
-		if (extra.signal !== undefined && extra.signal !== null) snapshot.signal = extra.signal;
-		if (extra.error) snapshot.error = extra.error;
-		else if (status === "failed" && !snapshot.error) {
-			snapshot.error = `exited with code ${snapshot.exitCode === null ? "null" : (snapshot.exitCode ?? "unknown")}`;
-		}
-		snapshot.bytesWritten = outputSize(snapshot.outputPath);
-		const tail = readTailText(snapshot.outputPath, 20);
-		const waiters = record.waiters.splice(0);
-		const hadWaiters = waiters.length > 0;
-		const done = () => {
+		// 真值口径：**终态 ⇒ 日志已落盘**。状态在 `end()` 的 flush 回调里才翻，落盘前谁读快照都还是「运行中」，
+		// 于是 `bytesWritten` 与尾部输出（通知卡片、面板行）不会再读到 0 或半截——收场行与最后几笔输出还在
+		// 写缓冲里时，`statSync` / 读文件只看得到前半截（`bg-tasks-registry` 的单测此前就被这条竞态偶发打红）。
+		let settled = false;
+		const done = (): void => {
+			if (settled) return;
+			settled = true;
+			snapshot.status = status;
+			snapshot.endTime = this.now();
+			if (extra.exitCode !== undefined) snapshot.exitCode = extra.exitCode;
+			if (extra.signal !== undefined && extra.signal !== null) snapshot.signal = extra.signal;
+			if (extra.error) snapshot.error = extra.error;
+			else if (status === "failed" && !snapshot.error) {
+				snapshot.error = `exited with code ${snapshot.exitCode === null ? "null" : (snapshot.exitCode ?? "unknown")}`;
+			}
+			snapshot.bytesWritten = outputSize(snapshot.outputPath);
+			const tail = readTailText(snapshot.outputPath, 20);
+			const waiters = record.waiters.splice(0);
+			const hadWaiters = waiters.length > 0;
 			void this.persist(record);
 			this.pruneTerminal();
 			for (const wake of waiters) {
@@ -508,8 +517,11 @@ export class BgTaskRegistry {
 				} catch {}
 			}
 		};
-		if (record.stream && !record.stream.writableEnded) record.stream.end(done);
-		else done();
+		if (record.stream && !record.stream.writableEnded) {
+			// `close` 是兜底（日志流盘满 / 被回收时 `finish` 不一定来），否则这条会永远卡在「运行中」。
+			record.stream.once("close", done);
+			record.stream.end(done);
+		} else done();
 	}
 
 	private writeOutput(record: TaskRecord, text: string): void {
