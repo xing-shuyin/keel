@@ -5,10 +5,11 @@ import { readTextQuote } from "../../../server/text-quote.js";
 import { TextQuoteCard } from "./TextQuoteCard";
 import { Markdown, PluginWidgetBlock } from "./Markdown";
 import { BgTaskNotificationCard } from "./BgTaskNotificationCard";
+import { BackgroundJobCard } from "../features/messages/blocks/BackgroundJobCard";
 import { BG_TASK_NOTIFICATION_TYPE, bgTaskFromMessage } from "../bg-task-notification";
 import { appResourceCrossOrigin, appResourceUrl } from "../base-url";
 import type { EditPromptAttachment } from "../question-attachments";
-import { useI18n, useT } from "../i18n";
+import { useT } from "../i18n";
 import { parseSkillBlock } from "../skill-block";
 import { isRasterImage } from "../image-paste";
 import { openImageLightbox } from "../image-lightbox-bridge";
@@ -773,44 +774,6 @@ export const Message = memo(function Message({
 		</div>
 	);
 });
-
-function BackgroundJobCard({
-	details,
-}: {
-	details: {
-		jobId?: string;
-		ok?: boolean;
-		exitCode?: number | null;
-		reason?: string;
-		reasonText?: string;
-		reasonEn?: string;
-		command?: string;
-		logPath?: string;
-		tail?: string;
-	};
-}) {
-	const t = useT();
-	const { locale } = useI18n();
-	const ok = details.ok ?? details.exitCode === 0;
-	const reason = locale.startsWith("zh")
-		? details.reasonText || details.reasonEn || details.reason
-		: details.reasonEn || details.reasonText || details.reason;
-	return (
-		<div className="bashblock">
-			<div className="bashblock-command">
-				<span className="bashblock-prompt">$</span>
-				<code>{details.command || details.jobId}</code>
-				<span className={`bashblock-exit ${ok ? "ok" : "err"}`}>{ok ? t("done") : t("error")}</span>
-				{details.exitCode !== undefined && details.exitCode !== null && (
-					<span className={`bashblock-exit ${ok ? "ok" : "err"}`}>{t("exitCode", { code: details.exitCode })}</span>
-				)}
-			</div>
-			{reason && <div className="trunc-note">{reason}</div>}
-			{details.tail && <pre className="bashblock-output">{details.tail}</pre>}
-			{details.logPath && <div className="trunc-note mono">{details.logPath}</div>}
-		</div>
-	);
-}
 
 const EMPTY_MAP = new Map();
 
