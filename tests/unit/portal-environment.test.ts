@@ -219,20 +219,20 @@ function portal(storage: Storage, scope = ["account", "dev"], capability = "cap"
 }
 
 describe("remote theme persistence", () => {
-	it("restores the theme after reopening with a new capability, isolated by account and device", async () => {
+	it.each(["nord", "none"])("restores %s after reopen, isolated by account and device", async (theme) => {
 		const storage = createMemoryStorage();
 		const first = portal(storage);
 		await restorePortalTheme(first.target);
-		first.target.localStorage.setItem("pi-theme", "nord");
+		first.target.localStorage.setItem("pi-web-ui:theme", theme);
 		first.target.localStorage.setItem("pi-auth-token", "private-token");
-		first.target.sessionStorage.setItem("pi-theme", "dracula");
+		first.target.sessionStorage.setItem("pi-web-ui:theme", "dracula");
 		await Promise.resolve();
 		expect(storage.length).toBe(1);
-		expect(storage.getItem(storage.key(0)!)).toBe("nord");
+		expect(storage.getItem(storage.key(0)!)).toBe(theme);
 
 		const reopened = portal(storage, undefined, "rotated-capability");
 		await restorePortalTheme(reopened.target);
-		expect(reopened.target.localStorage.getItem("pi-theme")).toBe("nord");
+		expect(reopened.target.localStorage.getItem("pi-web-ui:theme")).toBe(theme);
 		expect(reopened.target.localStorage.getItem("pi-auth-token")).toBeNull();
 		for (const scope of [
 			["another-account", "dev"],
@@ -240,7 +240,7 @@ describe("remote theme persistence", () => {
 		]) {
 			const other = portal(storage, scope);
 			await restorePortalTheme(other.target);
-			expect(other.target.localStorage.getItem("pi-theme")).toBeNull();
+			expect(other.target.localStorage.getItem("pi-web-ui:theme")).toBeNull();
 		}
 	});
 
@@ -248,8 +248,8 @@ describe("remote theme persistence", () => {
 		const storage = createMemoryStorage();
 		const { target } = portal(storage);
 		await restorePortalTheme(target);
-		for (const remove of [() => target.localStorage.removeItem("pi-theme"), () => target.localStorage.clear()]) {
-			target.localStorage.setItem("pi-theme", "nord");
+		for (const remove of [() => target.localStorage.removeItem("pi-web-ui:theme"), () => target.localStorage.clear()]) {
+			target.localStorage.setItem("pi-web-ui:theme", "nord");
 			await Promise.resolve();
 			expect(storage.length).toBe(1);
 			remove();
@@ -257,14 +257,14 @@ describe("remote theme persistence", () => {
 			expect(storage.length).toBe(0);
 			const reopened = portal(storage);
 			await restorePortalTheme(reopened.target);
-			expect(reopened.target.localStorage.getItem("pi-theme")).toBeNull();
+			expect(reopened.target.localStorage.getItem("pi-web-ui:theme")).toBeNull();
 		}
 	});
 
 	it("rejects forged wrapper messages, unrelated storage requests and invalid themes", async () => {
 		const storage = createMemoryStorage();
 		const first = portal(storage);
-		first.target.localStorage.setItem("pi-theme", "nord");
+		first.target.localStorage.setItem("pi-web-ui:theme", "nord");
 		await Promise.resolve();
 		storage.setItem("hub-secret", "secret");
 		const reopened = portal(storage);
@@ -272,7 +272,7 @@ describe("remote theme persistence", () => {
 		reopened.sendToChild({ type: "device-portal-theme", value: "dracula" }, {} as Window);
 		reopened.sendToChild({ type: "device-portal-theme", value: "dracula" }, reopened.target.parent, "null");
 		await ready;
-		expect(reopened.target.localStorage.getItem("pi-theme")).toBe("nord");
+		expect(reopened.target.localStorage.getItem("pi-web-ui:theme")).toBe("nord");
 		const write = { type: "device-portal-theme-write", value: "dracula" };
 		reopened.sendToWrapper(write, {});
 		reopened.sendToWrapper(write, undefined, reopened.target.location.origin);
@@ -280,7 +280,7 @@ describe("remote theme persistence", () => {
 		reopened.sendToWrapper({ type: "storage-write", key: "hub-secret", value: "stolen" });
 		const another = portal(storage);
 		await restorePortalTheme(another.target);
-		expect(another.target.localStorage.getItem("pi-theme")).toBe("nord");
+		expect(another.target.localStorage.getItem("pi-web-ui:theme")).toBe("nord");
 		expect(another.target.localStorage.getItem("hub-secret")).toBeNull();
 		expect(storage.getItem("hub-secret")).toBe("secret");
 		expect(storage.length).toBe(2);
@@ -299,7 +299,7 @@ describe("remote theme persistence", () => {
 		await vi.advanceTimersByTimeAsync(500);
 		await ready;
 		expect(listeners.size).toBe(0);
-		expect(target.localStorage.getItem("pi-theme")).toBeNull();
+		expect(target.localStorage.getItem("pi-web-ui:theme")).toBeNull();
 	});
 });
 

@@ -45,7 +45,7 @@ export function installPortalEnvironment(target: Window): boolean {
 				value: createMemoryStorage(
 					name === "localStorage"
 						? (key, value) => {
-								if (key === "pi-theme") {
+								if (key === "pi-web-ui:theme") {
 									target.parent.postMessage({ type: "device-portal-theme-write", value }, target.location.origin);
 								}
 							}
@@ -99,9 +99,9 @@ export function restorePortalTheme(target: Window, timeoutMs = 500): Promise<voi
 				return;
 			}
 			const value = event.data.value;
-			if (value === null) target.localStorage.removeItem("pi-theme");
+			if (value === null) target.localStorage.removeItem("pi-web-ui:theme");
 			else if (typeof value === "string" && /^[A-Za-z0-9_-]{1,256}$/.test(value)) {
-				target.localStorage.setItem("pi-theme", value);
+				target.localStorage.setItem("pi-web-ui:theme", value);
 			}
 			finish();
 		};
