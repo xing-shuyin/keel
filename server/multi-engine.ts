@@ -728,6 +728,9 @@ export class MultiEngineBroker {
 			if (msg.path) this.requestedProjectPaths.add(msg.path);
 			const activeCs = await this.ensureAttached(this.activeEngine);
 			const targetCwd = msg.path ?? activeCs.cwd;
+			// 持久化索引只当**预热缓存**发（`partial: true`）：它只覆盖「跑过的引擎」，
+			// 而答案只能是随后真扫描得到的那一帧。客户端拿到 `partial` 只拿来填空，不算「已答复」，
+			// 否则一份不全的答案就会终止等待与重试（#1132）。
 			if (this.options.sessionIndex && targetCwd) {
 				const cwdKey = normalizePathKey(targetCwd);
 				let hasCached = false;
@@ -744,7 +747,7 @@ export class MultiEngineBroker {
 							type: "sessions",
 							sessions: indexed.sessions,
 							cwd: targetCwd,
-							...(indexed.hasMore ? { hasMore: true } : {}),
+							partial: true,
 						});
 					}
 				}

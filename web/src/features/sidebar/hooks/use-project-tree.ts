@@ -28,6 +28,7 @@ export function useProjectTree({
 	connectionEpoch,
 	sessions,
 	projectSessions,
+	projectSessionsPartial,
 }: {
 	projects: ProjectSummary[];
 	currentCwd: string;
@@ -43,6 +44,7 @@ export function useProjectTree({
 	connectionEpoch?: number;
 	sessions: SessionSummary[];
 	projectSessions?: Record<string, SessionSummary[]>;
+	projectSessionsPartial?: Record<string, boolean>;
 }) {
 	const deduplicatedProjects = useMemo(() => {
 		const removedKeys = readRemovedProjectKeys();
@@ -198,6 +200,7 @@ export function useProjectTree({
 		cwd: currentCwd,
 		sessions,
 		projectSessions,
+		projectSessionsPartial,
 	});
 	const loadingMore = loadingProjects;
 
@@ -261,13 +264,16 @@ export function useProjectTree({
 		const curNorm = normalizeSessionPathKey(currentCwd);
 		for (const p of effectiveProjects) {
 			const pNorm = normalizeSessionPathKey(p.path);
-			if (pNorm === curNorm) continue;
-			if (expandedProjects.has(pNorm) && !initialRequestedRef.current.has(pNorm)) {
-				const limit = serverListLimit(p.path);
-				const sent = requestSessions({ type: "list_sessions", path: p.path, limit });
-				if (sent) {
-					initialRequestedRef.current.add(pNorm);
-				}
+			// 活动项目也要发：连接期那一次服务端推送是**首屏优化**，不是历史列表的唯一来源。
+			// 只靠它的话，那一帧少一条 / 空一条 / 归属到别的 cwd，活动项目就永远停在残缺状态——
+			// 别的项目至少有「展开就补发 + 超时重试」，活动项目却连重试入口都没有（#1132）。
+			// 活动项目即使折叠也照发：折叠态要显示「还有 N 条历史」。
+			if (pNorm !== curNorm && !expandedProjects.has(pNorm)) continue;
+			if (initialRequestedRef.current.has(pNorm)) continue;
+			const limit = serverListLimit(p.path);
+			const sent = requestSessions({ type: "list_sessions", path: p.path, limit });
+			if (sent) {
+				initialRequestedRef.current.add(pNorm);
 			}
 		}
 	}, [effectiveProjects, expandedProjects, currentCwd, requestSessions, serverListLimit, ready, status, engine]);

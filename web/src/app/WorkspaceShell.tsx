@@ -631,6 +631,7 @@ export function WorkspaceShell({
 									projects={chat.projects}
 									projectSessions={chat.projectSessions}
 									projectSessionsHasMore={chat.projectSessionsHasMore}
+									projectSessionsPartial={chat.projectSessionsPartial}
 									engine={chat.engine}
 									connectionEpoch={chat.connectionEpoch}
 									pathCompletions={chat.pathCompletions}

@@ -306,7 +306,13 @@ export function openChatSocket(deps: ConnectionDeps): void {
 				dispatch({ type: "engines_status", engines: msg.engines });
 				break;
 			case "sessions":
-				dispatch({ type: "sessions", sessions: msg.sessions, cwd: msg.cwd, hasMore: msg.hasMore });
+				dispatch({
+					type: "sessions",
+					sessions: msg.sessions,
+					cwd: msg.cwd,
+					hasMore: msg.hasMore,
+					...(msg.partial ? { partial: true } : {}),
+				});
 				break;
 			case "session_patched":
 				dispatch({

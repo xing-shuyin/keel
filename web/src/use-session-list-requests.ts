@@ -13,6 +13,7 @@ export function useSessionListRequests({
 	cwd,
 	sessions,
 	projectSessions,
+	projectSessionsPartial,
 }: {
 	send: (message: Request) => boolean;
 	ready: boolean;
@@ -22,11 +23,20 @@ export function useSessionListRequests({
 	cwd: string;
 	sessions: SessionSummary[];
 	projectSessions?: Record<string, SessionSummary[]>;
+	/** 该项目当前列表来自预热缓存（`sessions.partial`）：不算回执，不能结束等待。 */
+	projectSessionsPartial?: Record<string, boolean>;
 }) {
 	const requests = useRef(
 		new Map<
 			string,
-			{ baseline?: SessionSummary[]; timer: ReturnType<typeof setTimeout>; deadline: number; timedOut?: boolean }
+			{
+				baseline?: SessionSummary[];
+				timer: ReturnType<typeof setTimeout>;
+				deadline: number;
+				/** 在飞请求的条数：「同一个请求」才算重复，翻页（要得更多）必须放行。 */
+				limit?: number;
+				timedOut?: boolean;
+			}
 		>(),
 	);
 	const scope = `${ready}:${status}:${engine ?? ""}:${connectionEpoch ?? 0}`;
@@ -63,6 +73,7 @@ export function useSessionListRequests({
 	}, [scope, expire]);
 	useEffect(() => {
 		for (const [key, item] of requests.current) {
+			if (projectSessionsPartial?.[key]) continue;
 			const response = projectSessions?.[key] ?? (key === normalizeSessionPathKey(cwd) ? sessions : undefined);
 			if (response === undefined || response === item.baseline) continue;
 			clearTimeout(item.timer);
@@ -70,20 +81,20 @@ export function useSessionListRequests({
 			setPending((prev) => remove(prev, key));
 			setFailed((prev) => remove(prev, key));
 		}
-	}, [projectSessions, sessions, cwd]);
+	}, [projectSessions, projectSessionsPartial, sessions, cwd]);
 	const request = useCallback(
 		(message: Request) => {
 			if (!ready || status !== "open") return false;
 			const state = current.current;
 			const key = normalizeSessionPathKey(message.path ?? state.cwd);
 			const previous = requests.current.get(key);
-			if (previous && !previous.timedOut) return true;
+			if (previous && !previous.timedOut && previous.limit === message.limit) return true;
 			if (previous) clearTimeout(previous.timer);
 			if (!send(message)) return false;
 			const baseline =
 				state.projectSessions?.[key] ?? (key === normalizeSessionPathKey(state.cwd) ? state.sessions : undefined);
 			const timer = setTimeout(() => expire(key), 20000);
-			requests.current.set(key, { baseline, timer, deadline: Date.now() + 20000 });
+			requests.current.set(key, { baseline, timer, deadline: Date.now() + 20000, limit: message.limit });
 			setPending((prev) => new Set(prev).add(key));
 			setFailed((prev) => remove(prev, key));
 			return true;

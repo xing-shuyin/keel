@@ -135,7 +135,7 @@ describe("UnifiedSessionIndex", () => {
 		expect(idx.listSessions("/work").sessions).toEqual([]);
 	});
 
-	it("aggregates cross-engine search_sessions and fast-serves list_sessions from UnifiedSessionIndex", async () => {
+	it("aggregates cross-engine search_sessions and warm-serves list_sessions from UnifiedSessionIndex", async () => {
 		const idx = new UnifiedSessionIndex(dir);
 		idx.syncEngineSessions("pi", "/proj/x", [
 			{
@@ -239,13 +239,16 @@ describe("UnifiedSessionIndex", () => {
 		await vi.waitFor(() => expect(claude.service.attach).toHaveBeenCalled());
 
 		await broker.routeMessage({ type: "list_sessions", path: "/proj/x" });
+		// 索引只当预热缓存发（`partial: true`）：它只覆盖「跑过的引擎」，答案只认真扫描出来的那一帧（#1132）。
 		expect(sent).toContainEqual(
 			expect.objectContaining({
 				type: "sessions",
 				cwd: "/proj/x",
+				partial: true,
 				sessions: expect.arrayContaining([expect.objectContaining({ sessionId: "x1", engine: "pi" })]),
 			}),
 		);
+		expect(sent.filter((m) => m.type === "sessions" && m.cwd === "/proj/x" && !("partial" in m))).toEqual([]);
 
 		await broker.routeMessage({ type: "search_sessions", reqId: 7, query: "deploy" });
 		const searchFrame = sent.find(

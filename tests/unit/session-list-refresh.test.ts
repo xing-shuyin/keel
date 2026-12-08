@@ -1,3 +1,6 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ClientRuntime } from "../../packages/keel/src/app/client-runtime.js";
 import { buildClientFrames } from "../../packages/keel/src/app/host-frames.js";
@@ -178,8 +181,11 @@ describe("会话列表请求登记", () => {
 			clock,
 			transport: transport.port,
 		});
-		vi.spyOn(runtime, "historyRoot").mockReturnValue(undefined);
-		vi.spyOn(runtime, "historyRootFor").mockReturnValue(undefined);
+		// 空目录也是**权威答案**（`scanHistory` 的 `entries: []`），所以照常出帧；
+		// 解析不出目录才是「没答案」，那种情况不发帧（#1132）。
+		const root = mkdtempSync(join(tmpdir(), "keel-sessions-"));
+		vi.spyOn(runtime, "historyRoot").mockReturnValue(root);
+		vi.spyOn(runtime, "historyRootFor").mockReturnValue(root);
 		const frames = buildClientFrames({
 			transport: transport.port,
 			stateStore: {
@@ -196,8 +202,39 @@ describe("会话列表请求登记", () => {
 		await frames.refreshSessions();
 		transport.sent.length = 0;
 		await finishTurn(runtime, "c1", "/work/current");
-		expect(transport.sent.filter((msg) => msg.type === "sessions" && msg.cwd === "/work/current")).toHaveLength(1);
+		// 出帧是异步扫盘（`refreshSessions` 被 `void` 掉），等它落地再看。
+		const pushed = () => transport.sent.filter((msg) => msg.type === "sessions" && msg.cwd === "/work/current");
+		await vi.waitFor(() => expect(pushed()).toHaveLength(1));
 		clock.advance(600);
-		expect(transport.sent.filter((msg) => msg.type === "sessions" && msg.cwd === "/work/current")).toHaveLength(2);
+		await vi.waitFor(() => expect(pushed()).toHaveLength(2));
+	});
+
+	it("解析不出会话目录时不发帧：未知不是「空」（#1132）", async () => {
+		const clock = fakeClock();
+		const transport = fakeTransport();
+		const runtime = new ClientRuntime({
+			clientId: "client-1",
+			cwd: "/work/current",
+			env: () => ({ settingsVersion: 1, piConfigured: true, piAgentInstalled: false }),
+			clock,
+			transport: transport.port,
+		});
+		vi.spyOn(runtime, "historyRoot").mockReturnValue(undefined);
+		vi.spyOn(runtime, "historyRootFor").mockReturnValue(undefined);
+		const frames = buildClientFrames({
+			transport: transport.port,
+			stateStore: { isSessionPinned: () => false, getDefaultModel: () => undefined } as never,
+			clientId: "client-1",
+			runtime,
+			projectSource: {} as never,
+			modelPusher: { push: async () => {} } as never,
+		});
+		runtime.attachFrames(frames);
+
+		await frames.refreshSessions();
+		await frames.refreshSessionsFor?.("/work/other");
+
+		// 空帧是权威答案，客户端收到就会清掉已渲染的历史行；拿不到目录时闭嘴，让客户端的超时/重试兜住。
+		expect(transport.sent.filter((msg) => msg.type === "sessions")).toEqual([]);
 	});
 });

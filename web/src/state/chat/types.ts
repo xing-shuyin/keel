@@ -191,6 +191,8 @@ export interface ChatState {
 	projects: ProjectSummary[];
 	projectSessions?: Record<string, SessionSummary[]>;
 	projectSessionsHasMore?: Record<string, boolean>;
+	/** 该项目当前列表来自**预热缓存**（`sessions.partial`）：只填空，不算答复，不终止等待与重试。 */
+	projectSessionsPartial?: Record<string, boolean>;
 	files: FileListing | null;
 	fileContent: FileContent | null;
 
@@ -435,7 +437,7 @@ export type Action =
 			engines?: EngineStatus[];
 	  }
 	| { type: "engines_status"; engines: EngineStatus[] }
-	| { type: "sessions"; sessions: SessionSummary[]; cwd?: string; hasMore?: boolean }
+	| { type: "sessions"; sessions: SessionSummary[]; cwd?: string; hasMore?: boolean; partial?: boolean }
 	| { type: "session_patched"; cwd: string; path: string; name?: string; pinned?: boolean; session?: SessionSummary }
 	| {
 			type: "conversations";

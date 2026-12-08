@@ -106,6 +106,8 @@ React + Capacitor 手机客户端、Hub 账号隔离推送与设备切换见 [`m
 
 刷新时会先恢复项目及展开状态，再建立连接。`LeftPanel` 只在 `ready` 且 `status === "open"` 后请求已展开项目的历史会话，且只有 `panelSend` 成功才登记已请求与加载状态；断线时清除请求记录，重连后自动补发。手动展开与自动恢复共用请求记录，避免重复请求。服务端返回空数组 `[]` 同样表示加载完成，应自动显示“暂无历史会话”，无需点击项目。
 
+**历史列表只有一个来源：前端按项目 `list_sessions`（issue #1132）**。活动项目也在这条路径上——它和别的项目一样带 `path`、带条数、有在飞 / 20 秒超时 / 重试芯片；`LeftPanel` 只负责 `list_projects`，历史请求一律走 `useProjectTree` 的 `requestSessions`（`web/src/use-session-list-requests.ts`）。连接期服务端那一次 `refreshSessions()` 推送只是**首屏优化**，不是答案的必达通道：以前活动项目被排除在补发之外，那一帧少一条 / 空一条 / 归属到别的 cwd，左栏就永久停在「只剩当前开着的那一条」，只能靠点「新建对话」触发重扫才恢复。同理，一帧 `sessions` 必须是**真扫描过该项目会话目录**的结果：`HistoryRoots.rootFor()` 解析不出目录时 `pushSessionsFor` 干脆不发帧（未知 ≠ 空；空帧是权威答案，会清掉已渲染的行）；持久化索引那一帧降级为**预热缓存**（`sessions.partial: true`）：它只覆盖「跑过的引擎」，客户端拿它只填空、不缩小已渲染的行、也不当作「已答复」（`projectSessionsPartial`），所以等待与重试不会被一份不全的答案终止。同一项目的重复请求按「条数相同」判重，翻页（要得更多）必须放行。验证：`tests/unit/session-list-refresh.test.ts`、`tests/unit/left-panel-session-loading.test.ts`、`tests/unit/left-panel-session-refresh.test.ts`、`tests/unit/left-panel-stage-d.test.ts`、`tests/unit/unified-sessions.test.ts`。
+
 删除历史会话后同时刷新当前项目与记录所属项目的列表；所属项目从删除前捕获的运行对话或转录头确定，SSH 本机缓存路径还原为逻辑工作区 URI。列表失效会递增扫描代次并解除旧扫描的复用；失效前启动的扫描不能回写文件或列表缓存，其调用方沿用原项目与分页参数重读，避免旧 `sessions` 消息重新显示已删条目。扫描结束只清理自身仍持有的在途记录。验证：`tests/unit/native-cli-conversation.test.ts` 与 `tests/unit/session-cache-bounds.test.ts`。
 
 会话跑完一轮后按**该会话自己的 cwd** 补推一次会话列表（`ClientTurnLifecycle.scheduleSessionsPush`：首轮立刻推，600ms 内的后续轮次合并成一次尾部推送；只推客户端已请求过的项目，运行时销毁时清定时器）。内容变化只做缓存失效而不推送时，前端「运行中」分组会随着会话结束把那一行移走，左栏又没有新列表填进来——用户看到的是「对话跑完就消失了，点一下项目才回来」；若改成推迟到节流窗口结束再推，中间的空窗就是可见的闪烁。当前内核在 `TurnRunner` 的 streaming 归位边界先启动刷新，再通知宿主推运行列表；连接期首推与前端 `list_sessions` 都会登记项目请求。验证：`tests/unit/session-list-refresh.test.ts`。

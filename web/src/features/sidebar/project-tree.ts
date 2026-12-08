@@ -252,8 +252,7 @@ export function buildProjectTreeModel({
 		const pStateSessions = projectSessions?.[pNorm];
 		const propSessionsMatch = Boolean(sessions && sessions.length > 0 && isSessionMatchingProject(sessions[0], p.path));
 		const pRawSessions = propSessionsMatch ? sessions : (pStateSessions ?? (active ? sessions : []));
-		const isLoadingSessions =
-			!active && pStateSessions === undefined && loadingProjects.has(pNorm) && pRawSessions.length === 0;
+		const isLoadingSessions = pStateSessions === undefined && loadingProjects.has(pNorm) && pRawSessions.length === 0;
 
 		let diskIndex: SessionIdentityIndex<true> | null = null;
 		const getDiskIndex = (): SessionIdentityIndex<true> => {

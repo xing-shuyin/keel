@@ -387,6 +387,8 @@ describe("B5：显示更多向服务端翻页", () => {
 	it("本地已下发用完且服务端还有更多：按下一页的 limit 请求，显示加载态；新数据到达后恢复", () => {
 		setAppGlobals({ cwd: "/w/a", ready: true, status: "open", workspaceRoots: [] });
 		mount({ projects: [{ path: "/w/a", lastUsed: 2 }], sessions: mk(8), projectSessionsHasMore: { "/w/a": true } });
+		// 活动项目自己也发一次 list_sessions（#1132）：先给它一帧答复，在飞状态才结束。
+		render({ sessions: mk(8) });
 		const more = () => container.querySelector<HTMLButtonElement>(".lp-show-more-row");
 		expect(more()).not.toBeNull();
 		sent.length = 0;
@@ -402,6 +404,7 @@ describe("B5：显示更多向服务端翻页", () => {
 	it("本地还有余量时只在本地展开，不请求服务端", () => {
 		setAppGlobals({ cwd: "/w/a", ready: true, status: "open", workspaceRoots: [] });
 		mount({ projects: [{ path: "/w/a", lastUsed: 2 }], sessions: mk(100), projectSessionsHasMore: { "/w/a": true } });
+		render({ sessions: mk(100) });
 		sent.length = 0;
 		act(() => container.querySelector<HTMLButtonElement>(".lp-show-more-row")!.click());
 		expect(sent.filter((m) => (m as { type: string }).type === "list_sessions")).toEqual([]);
@@ -417,8 +420,9 @@ describe("B5：显示更多向服务端翻页", () => {
 		root = createRoot(container);
 		sent.length = 0;
 		render();
-		expect(sent).toContainEqual({ type: "list_sessions", limit: 20 });
-		expect(sent).not.toContainEqual({ type: "list_sessions", limit: 600 });
+		// 活动项目也按 path 请求（#1132）：服务端按项目归属，不靠「当前引擎 cwd 恰好是它」。
+		expect(sent).toContainEqual({ type: "list_sessions", path: "/w/a", limit: 20 });
+		expect(sent).not.toContainEqual({ type: "list_sessions", path: "/w/a", limit: 600 });
 		expect(container.querySelectorAll(".lp-tree-session-item").length).toBe(5);
 	});
 });

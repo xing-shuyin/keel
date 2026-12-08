@@ -3420,7 +3420,9 @@ export type ServerMessage =
 	| { type: "scm_changed" }
 	| { type: "extension_inventory_changed" }
 	| { type: "heartbeat"; hostMetrics?: UiHostMetrics; latencyMs?: number }
-	| { type: "sessions"; sessions: SessionSummary[]; cwd?: string; hasMore?: boolean }
+	/** 一个项目的历史列表。`partial: true` = 预热缓存（持久化索引），不是这个项目的答案：
+	 *  客户端只能用它填空，不能拿它终止等待/重试——答案只认真扫描出来的那一帧。 */
+	| { type: "sessions"; sessions: SessionSummary[]; cwd?: string; hasMore?: boolean; partial?: boolean }
 	| { type: "session_patched"; cwd: string; path: string; name?: string; pinned?: boolean; session?: SessionSummary }
 	/** Filename matches for the global search panel (reqId echo). Always sent
 	 *  in reply to a search_files request — ok:false means the walk failed. */

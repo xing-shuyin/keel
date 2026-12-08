@@ -36,6 +36,7 @@ export function useChat() {
 		sessions: [],
 		projectSessions: {},
 		projectSessionsHasMore: {},
+		projectSessionsPartial: {},
 		conversations: [],
 		elsewhere: [],
 		activeConversationId: "",

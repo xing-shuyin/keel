@@ -45,6 +45,7 @@ export const LeftPanel = memo(function LeftPanel({
 	activeBotId,
 	projectSessions,
 	projectSessionsHasMore,
+	projectSessionsPartial,
 	engine,
 	connectionEpoch,
 	unreadConvKeys,
@@ -183,6 +184,7 @@ export const LeftPanel = memo(function LeftPanel({
 		connectionEpoch,
 		sessions,
 		projectSessions,
+		projectSessionsPartial,
 	});
 
 	const finishedSubagentCount = useCallback(
@@ -268,8 +270,6 @@ export const LeftPanel = memo(function LeftPanel({
 	useEffect(() => {
 		if (!active || !ready || status !== "open") return;
 		if (!cwd) return;
-		const limit = serverListLimit(cwd);
-		panelSend({ type: "list_sessions", limit });
 		panelSend({ type: "list_projects" });
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [active, ready, status, cwd, panelSend]);

@@ -27,10 +27,10 @@ export function buildClientFrames(opts: {
 	const pushSessionsFor = async (targetCwd: string, root: string | undefined): Promise<void> => {
 		// 客户端请求过这个项目后，回合收尾才知道该自动补推哪一份历史列表。
 		runtime.noteSessionsRequested(targetCwd);
-		if (!root) {
-			if (!transport.isClosed()) transport.send({ type: "sessions", sessions: [], cwd: targetCwd });
-			return;
-		}
+		// 「解析不出会话目录」= 这次没有答案，不是「这个项目没有历史」（#1132）：
+		// 空帧是**权威答案**，客户端收到就会把已渲染的历史行清掉。真没有历史的项目走的是
+		// `scanHistory` 的空目录分支（`entries: []`），两种语义不能共用一条出口。
+		if (!root) return;
 		const pinned = { isPinned: (owner: string, file: string) => stateStore.isSessionPinned(owner, file) };
 		// 条数是前端 `list_sessions.limit` 按项目设的（`setSessionListLimit`）：帧出口只按它截断，`hasMore` 跟着算。
 		const limit = sessionListLimitOf(runtime.sessionLimits, targetCwd);

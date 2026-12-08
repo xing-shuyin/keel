@@ -13,6 +13,8 @@ let connected: boolean;
 const panelSend = vi.fn((_msg: { type: string; path?: string }) => connected);
 const historyRequests = () =>
 	panelSend.mock.calls.filter(([msg]) => msg.type === "list_sessions" && msg.path === "/archive");
+/** 活动项目（`/current`）也走同一条请求路径（#1132），给它一帧答复就能让它的加载态结束。 */
+const answerActiveProject = () => ({ ...props, sessions: [] });
 
 function render(strict = false) {
 	act(() => {
@@ -72,6 +74,9 @@ describe("restored project session loading", () => {
 		connect();
 		render(true);
 		act(() => vi.advanceTimersByTime(20001));
+		// 活动项目同样会超时；先让它收到一帧，剩下的重试芯片才是 /archive 的。
+		props = answerActiveProject();
+		render(true);
 		expect(container.textContent).not.toContain("正在读取会话");
 		const retry = [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) =>
 			button.textContent?.includes("点击重试"),
@@ -81,7 +86,7 @@ describe("restored project session loading", () => {
 		expect(historyRequests()).toHaveLength(2);
 		expect(container.textContent).toContain("正在读取会话");
 		props = { ...props, projectSessions: { "/archive": [] } };
-		render();
+		render(true);
 		expect(container.textContent).not.toContain("点击重试");
 		expect(container.textContent).not.toContain("正在读取会话");
 	});
@@ -91,7 +96,7 @@ describe("restored project session loading", () => {
 		props = { ...props, engine: "codex", projectSessions: {} };
 		render();
 		expect(historyRequests()).toHaveLength(2);
-		props = { ...props, projectSessions: { "/archive": [] } };
+		props = { ...props, projectSessions: { "/archive": [] }, sessions: [] };
 		render();
 		expect(container.textContent).not.toContain("正在读取会话");
 	});
@@ -101,7 +106,7 @@ describe("restored project session loading", () => {
 		connect();
 		expect(historyRequests()).toHaveLength(1);
 		expect(container.textContent).toContain("正在读取会话");
-		props = { ...props, projectSessions: { "/archive": [] } };
+		props = { ...props, projectSessions: { "/archive": [] }, sessions: [] };
 		render();
 		expect(container.textContent).not.toContain("正在读取会话");
 		expect(container.querySelectorAll(".lp-project-empty-tip")[1]?.textContent).toContain("暂无历史会话");
@@ -136,7 +141,7 @@ describe("restored project session loading", () => {
 		act(() => setAppGlobals({ status: "closed" }));
 		connect();
 		expect(historyRequests()).toHaveLength(2);
-		props = { ...props, projectSessions: { "/archive": [] } };
+		props = { ...props, projectSessions: { "/archive": [] }, sessions: [] };
 		render();
 		expect(container.textContent).not.toContain("正在读取会话");
 	});
@@ -145,7 +150,7 @@ describe("restored project session loading", () => {
 		connect();
 		render(true);
 		expect(historyRequests()).toHaveLength(1);
-		props = { ...props, projectSessions: { "/archive": [] }, projects: [...props.projects] };
+		props = { ...props, projectSessions: { "/archive": [] }, sessions: [], projects: [...props.projects] };
 		render(true);
 		expect(historyRequests()).toHaveLength(1);
 		expect(container.textContent).not.toContain("正在读取会话");
@@ -162,5 +167,34 @@ describe("restored project session loading", () => {
 		expect(project).toBeTruthy();
 		act(() => project!.querySelector<HTMLElement>(".lp-project-chevron")!.click());
 		expect(historyRequests()).toHaveLength(1);
+	});
+	it("活动项目也走同一条请求路径：按 path 请求，超时后给重试入口（#1132）", () => {
+		vi.useFakeTimers();
+		connect();
+		render();
+		// 活动项目 /current 与展开的 /archive 一样，都按 path 发出带条数的请求。
+		const activeRequests = panelSend.mock.calls.filter(
+			([msg]) => msg.type === "list_sessions" && msg.path === "/current",
+		);
+		expect(activeRequests).toHaveLength(1);
+		act(() => vi.advanceTimersByTime(20001));
+		const retryChips = [...container.querySelectorAll<HTMLButtonElement>(".lp-retry-chip")];
+		// 两个项目都超时 → 两块重试芯片（活动项目不再是「没有恢复入口」的那一个）。
+		expect(retryChips).toHaveLength(2);
+	});
+	it("预热帧（partial）不算答复：加载态继续，等真扫描帧才结束（#1132）", () => {
+		connect();
+		render();
+		expect(container.textContent).toContain("正在读取会话");
+		const activeTip = () => container.querySelectorAll(".lp-project-empty-tip")[0]?.textContent;
+		expect(activeTip()).toContain("正在读取会话");
+		// 持久化索引那一帧（partial）只填空，不算「已答复」。
+		props = { ...props, sessions: [], projectSessionsPartial: { "/current": true } };
+		render();
+		expect(activeTip()).toContain("正在读取会话");
+		// 真扫描帧到了（预热标记被清掉）才结束等待。
+		props = { ...props, sessions: [], projectSessionsPartial: {} };
+		render();
+		expect(activeTip()).toContain("暂无历史会话");
 	});
 });
