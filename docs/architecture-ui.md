@@ -10,6 +10,7 @@
 - [桌面通知定位对话](#桌面通知定位对话)
 - [侧栏历史会话加载](#侧栏历史会话加载)
 - [导航 op 的生命周期（进度条与兜底）](#导航-op-的生命周期进度条与兜底)
+- [帧路由（`frames/*`，一个派发点）](#帧路由frames一个派发点)
 - [导入其他引擎对话（#1053）](#导入其他引擎对话1053)
 - [项目（工作区）排序](#项目工作区排序)
 - [工作树入口](#工作树入口)
@@ -84,6 +85,17 @@ React + Capacitor 手机客户端、Hub 账号隔离推送与设备切换见 [`m
 4. **父死子亡**：op 挂在服务的 scope 上，连接关闭 → `noteConnection(false)` → 在飞 op 一律 `aborted`（以前会留僵尸进度条到超时）。
 
 表现层仍是 `ChatState.transition`（reducer 只收不判），所以组件与样式一行未改；这次收的是**决策权**。回归：`tests/unit/navigation-ops.test.ts`（16 条：scope 原语、六条收尾路径、必然终态、`transition_*` 只允许在 `navigation-ops/` 里 dispatch 的单源守卫）、`tests/unit/conversation-navigation.test.ts`、`tests/unit/use-chat-socket-close.test.ts`。
+
+## 帧路由（`frames/*`，一个派发点）
+
+服务端帧 → 前端域的对照表以前是 `web/src/state/chat/connection.ts` 里一个 **900 行、119 个 case 的 `switch`**：每种新帧都要改这个文件，冲突与体积都贴在同一处（`connection.ts` 一度 1066 行）。现在拆成两层：
+
+- **连接层**（`connection.ts`）只管连接本身：socket 生命周期、心跳看门狗、重连退避、`hello`、以及「这一帧是不是当前对话的流」的过滤；帧处理**只剩一个入口** `dispatchFrame(frameCtx, msg)`。
+- **帧路由**（`web/src/state/chat/frames/`）：`index.ts` 把 6 张域表合成一张（会话 / 列表与文件 / 模型与供应商 / 交互 / 插件与集成 / 终端与外壳），`types.ts` 定义 `FrameContext`（连接层持有的全部可变状态与发送面）与 `FrameHandlerMap`（`ServerMessage["type"]` 的映射类型，键拼错或漏类型过不了 `npm run typecheck`）。
+
+**新增一种服务端帧 = 在对应域文件里加一个键**，不再动连接层。域文件只做翻译（帧 → `dispatch` / 服务回调），不长业务判断；需要仲裁的地方走 `packages/keel/src/scope.ts` 的 `bail` 有序链（导航 op 就是这么做的）。连接期的闭包状态（`syncActiveId` / `lastReactActiveId` / 握手延迟）通过 `FrameContext` 的读写方法暴露，域文件拿到的永远是「这一条连接」的事实。
+
+搬迁是**逐行等价**的：case body 原样搬入，`break`（包括守卫里的 `case` 内 break）改为 `return`——一帧的处理函数本身就是边界。回归：`tests/unit/frame-router.test.ts`（每域代表帧都能被认领、`notice` 仍落到通知栈、未登记帧返回 `false`、接管数 119 的棘轮、`connection.ts` 里不许再出现 `switch (msg.type)` 且行数 < 320）。
 
 ## 导入其他引擎对话（#1053）
 
