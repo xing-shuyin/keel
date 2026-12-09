@@ -20,6 +20,7 @@ import { collectEnabledMcpServers, withInternalMcpServer } from "../engine-mcp.j
 import { AcpConnection, AcpRpcError } from "./connection.js";
 import { AcpSessionSlot } from "./acp-session-slot.js";
 import {
+	acpCompactionSummaryText,
 	acpElicitationContent,
 	askAcpElicitationQuestions,
 	buildAcpPromptContent,
@@ -1054,6 +1055,8 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 						if (id) tools.observeName(outerSessionId, id, update);
 					} else if ((kind === "plan_update" || kind === "plan_removed") && handlePlanSessionUpdate(kind, update)) {
 						// Replay plan_update/plan_removed on session/load while ignoring legacy `plan` replays.
+					} else if (kind === "compaction_update" || kind === "compaction_summary_chunk") {
+						// 根对话的压缩卡已经随 keel 自己的消息存储落盘；重放再插一次会重复。
 					} else {
 						this.onCustomUpdate(update, { sessionId: outerSessionId, replaying, sink });
 					}
@@ -1090,6 +1093,24 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 								: { contextTokens: contextUsed },
 						);
 					}
+				} else if (kind === "compaction_update") {
+					// ACP 的压缩生命周期（`session.compaction` 协商后才发）。宿主用它与
+					// `compaction_summary_chunk` 画横幅/落摘要卡；未知 kind 仍走 onCustomUpdate。
+					const compactionId = typeof update.compactionId === "string" ? update.compactionId : "";
+					if (compactionId) {
+						const summary = acpCompactionSummaryText(update.summary);
+						const error = typeof update.error === "string" && update.error.trim() ? update.error.trim() : "";
+						sink.onCompactionUpdate?.({
+							compactionId,
+							status: typeof update.status === "string" ? update.status : "in_progress",
+							...(summary ? { summary } : {}),
+							...(error ? { error } : {}),
+						});
+					}
+				} else if (kind === "compaction_summary_chunk") {
+					const compactionId = typeof update.compactionId === "string" ? update.compactionId : "";
+					const text = acpCompactionSummaryText([update.content]);
+					if (compactionId && text) sink.onCompactionSummaryChunk?.({ compactionId, text });
 				} else if (kind === "available_commands_update" && Array.isArray(update.availableCommands)) {
 					this.updateNativeSlashCommands(update.availableCommands);
 				} else if (handlePlanSessionUpdate(kind, update)) {

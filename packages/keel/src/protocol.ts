@@ -882,6 +882,12 @@ export interface UiMessage {
 	customType?: string;
 	details?: unknown;
 	tokensBefore?: number;
+	/**
+	 * `compactionSummary` only: whether the card can fetch the folded messages
+	 * behind it. Absent/true for the pi engine; false for external engines whose
+	 * folded history lives in the engine transcript, not in the host's store.
+	 */
+	historyAvailable?: boolean;
 }
 
 export interface UiModelInfo {

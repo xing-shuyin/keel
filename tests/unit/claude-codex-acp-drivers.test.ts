@@ -128,6 +128,9 @@ describe("ClaudeAcpDriver", () => {
 		expect(child.messages.find((m) => m.method === "initialize")?.params?.clientCapabilities).toMatchObject({
 			subagents: {},
 			plan: {},
+			// 声明了才走 compaction_update / compaction_summary_chunk；不声明适配器退回
+			// 「Compact conversation」合成工具卡，摘要正文永远拿不到。
+			session: { compaction: {} },
 		});
 		// 出口会把命令解析成绝对路径（Windows 上还可能是 node.exe），只断言"起的是 node"
 		expect(basename(String(spawnMock.mock.calls[0]?.[0]))).toMatch(/^node(\.exe)?$/);

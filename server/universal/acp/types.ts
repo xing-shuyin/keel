@@ -34,6 +34,10 @@ export interface AcpClientCapabilities {
 		url?: Record<string, unknown> | boolean;
 	};
 	_meta?: Record<string, unknown>;
+	/** Session-scoped capabilities; declaring `compaction` opts into the engine's compression lifecycle. */
+	session?: {
+		compaction?: Record<string, unknown>;
+	};
 	[key: string]: unknown;
 }
 

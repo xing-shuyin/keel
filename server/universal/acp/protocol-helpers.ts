@@ -350,6 +350,16 @@ function renderAcpToolContentItem(item: any): string {
 	return "";
 }
 
+/**
+ * Text of an ACP compaction summary (`CompactionUpdate.summary` or one
+ * `CompactionSummaryChunk.content`). Not every content block is displayable text;
+ * the same renderer as tool output decides what earns a place in the summary.
+ */
+export function acpCompactionSummaryText(blocks: unknown): string {
+	if (!Array.isArray(blocks)) return "";
+	return blocks.map(renderAcpToolContentItem).filter(Boolean).join("\n").trim();
+}
+
 function extractAcpMetaOutput(update: Record<string, any>): string {
 	const meta = update._meta;
 	if (!meta || typeof meta !== "object") return "";

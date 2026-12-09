@@ -1015,4 +1015,107 @@ describe("Universal Agent 底座体系单测", () => {
 			expect(deltas).toEqual(["最终结果"]);
 		});
 	});
+
+	describe("7. ACP 压缩生命周期映射到横幅与摘要卡", () => {
+		class CompactionDriver extends MockAgentDriver {
+			private readonly gate: Promise<void>;
+			private releaseGate!: () => void;
+			constructor(
+				cwd: string,
+				private readonly terminalSummary?: string,
+				private readonly duplicateTerminal = false,
+			) {
+				super(cwd);
+				this.gate = new Promise<void>((resolve) => {
+					this.releaseGate = resolve;
+				});
+			}
+
+			release() {
+				this.releaseGate();
+			}
+
+			override async createSession() {
+				return "compact-root";
+			}
+
+			override handlesNativeSlashCommand(name: string) {
+				return name === "compact";
+			}
+
+			override async sendPrompt(_prompt: string, _attachments: unknown, sink: AgentEventSink): Promise<void> {
+				sink.onCompactionUpdate?.({ compactionId: "cmp-1", status: "in_progress" });
+				await this.gate;
+				sink.onCompactionSummaryChunk?.({ compactionId: "cmp-1", text: "streamed summary" });
+				const terminal = {
+					compactionId: "cmp-1",
+					status: "completed" as const,
+					...(this.terminalSummary ? { summary: this.terminalSummary } : {}),
+				};
+				sink.onCompactionUpdate?.(terminal);
+				if (this.duplicateTerminal) sink.onCompactionUpdate?.(terminal);
+				sink.onTextDelta("done");
+				sink.onTurnComplete({});
+			}
+		}
+
+		async function runCompaction(prompt: string, terminalSummary?: string, duplicateTerminal = false) {
+			const sent: ServerMessage[] = [];
+			const driver = new CompactionDriver(tempDir, terminalSummary, duplicateTerminal);
+			const session = new UniversalSession({
+				clientId: "compact-test",
+				cwd: tempDir,
+				send: (msg) => sent.push(msg),
+				store: new UniversalSessionStore(tempDir),
+				driver,
+			});
+			const done = session.prompt(prompt);
+			await vi.waitFor(() => {
+				const state = foldSnapshotFrames(sent);
+				expect(state?.compaction).toBeTruthy();
+			});
+			const during = foldSnapshotFrames(sent)!;
+			driver.release();
+			await done;
+			const after = foldSnapshotFrames(sent)!;
+			session.dispose();
+			return { during, after };
+		}
+
+		it("手动 /compact：横幅标记 manual，完成后落摘要卡并清横幅", async () => {
+			const { during, after } = await runCompaction("/compact", "final summary");
+
+			expect(during.compaction).toMatchObject({ reason: "manual" });
+			expect(typeof during.compaction?.startedAt).toBe("number");
+			expect(after.compaction).toBeNull();
+
+			const card = after.messages.find((m) => m.role === "compactionSummary");
+			expect(card).toMatchObject({
+				content: [{ type: "text", text: "final summary" }],
+				historyAvailable: false,
+			});
+			expect(card?.tokensBefore).toBeUndefined();
+			expect(
+				after.messages.some(
+					(m) => m.role === "assistant" && m.content.some((b) => b.type === "text" && b.text === "done"),
+				),
+			).toBe(true);
+		});
+
+		it("终端帧没有 summary 时用流式块拼出摘要", async () => {
+			const { after } = await runCompaction("/compact");
+			const card = after.messages.find((m) => m.role === "compactionSummary");
+			expect(card?.content).toEqual([{ type: "text", text: "streamed summary" }]);
+		});
+
+		it("重复的终端帧只落一张摘要卡", async () => {
+			const { after } = await runCompaction("/compact", "final summary", true);
+			expect(after.messages.filter((m) => m.role === "compactionSummary")).toHaveLength(1);
+		});
+
+		it("普通回合里的自动压缩标记为阈值触发", async () => {
+			const { during } = await runCompaction("continue");
+			expect(during.compaction).toMatchObject({ reason: "threshold" });
+		});
+	});
 });

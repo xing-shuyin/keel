@@ -120,6 +120,24 @@ export interface AgentSubagentSink {
 	onSubagentSpawned?(info: AgentSubagentInfo): AgentSubagentSink | undefined;
 }
 
+/**
+ * ACP `compaction_update`: the engine-owned compaction lifecycle. `summary` is the
+ * complete user-displayable summary once the engine has one; `error` explains a
+ * failure. Both are omitted when the frame does not carry them.
+ */
+export interface AgentCompactionUpdate {
+	compactionId: string;
+	status: string;
+	summary?: string;
+	error?: string;
+}
+
+/** ACP `compaction_summary_chunk`: one streamed block of the compaction summary. */
+export interface AgentCompactionSummaryChunk {
+	compactionId: string;
+	text: string;
+}
+
 export interface AgentEventSink {
 	onSessionStarted?(sessionId: string): void;
 	onTextDelta(delta: string): void;
@@ -156,6 +174,16 @@ export interface AgentEventSink {
 	 * token 与成本仍在 `onTurnComplete` 结算，不走这条通道。
 	 */
 	onUsageUpdate?(usage: Pick<AgentTurnUsage, "contextTokens" | "contextWindow">): void;
+
+	/**
+	 * ACP `compaction_update`: an engine-owned context compaction started, finished
+	 * or failed. The host maps it to the existing compaction banner and summary card;
+	 * engines that do not emit it are unaffected.
+	 */
+	onCompactionUpdate?(update: AgentCompactionUpdate): void;
+
+	/** ACP `compaction_summary_chunk`: a streamed block of the compaction summary. */
+	onCompactionSummaryChunk?(chunk: AgentCompactionSummaryChunk): void;
 
 	/** The engine emitted a structured plan update (e.g. ACP `sessionUpdate: "plan"` / `"plan_update"`). */
 	onPlanUpdate?(steps: import("../protocol.js").PlanStep[]): void;

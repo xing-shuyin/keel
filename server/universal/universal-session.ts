@@ -57,6 +57,8 @@ import { ModelAdminService } from "../model-admin.js";
 import { WebUIContext } from "../webui-context.js";
 import { createUniversalUiBridge, type UniversalUiBridge } from "./session-ui-bridge.js";
 import type {
+	AgentCompactionSummaryChunk,
+	AgentCompactionUpdate,
 	AgentEventSink,
 	AgentSubagentMessage,
 	AgentTurnMeta,
@@ -86,6 +88,7 @@ import {
 	canSteerTurn,
 	closeOrphanToolCalls,
 	makeToolCallBlock,
+	type ActiveCompaction,
 	type ActiveUniversalTurn,
 } from "./turn-plan.js";
 import {
@@ -1181,6 +1184,9 @@ export class UniversalSession implements DispatchSession {
 			streamingMessage: activeTurn?.streamingMessage ?? null,
 			isStreaming: Boolean(activeTurn),
 			turnTiming: conv.turnTiming ?? null,
+			compaction: activeTurn?.compaction
+				? { reason: activeTurn.compaction.reason, startedAt: activeTurn.compaction.startedAt }
+				: null,
 			isEphemeral: Boolean(conv.isEphemeral),
 			readOnly: Boolean(conv.subagentReadOnly),
 			draft: this.sessionDrafts.get(conv.id) ?? null,
@@ -1572,6 +1578,7 @@ export class UniversalSession implements DispatchSession {
 				sessionId: targetConv.driverSessionId,
 			}),
 			abortController: new AbortController(),
+			manualCompact: /^\/compact(?:\s|$)/i.test(text.trim()),
 		};
 		this.activeTurns.set(targetConv.id, turn);
 		startTurnTiming(targetConv);
@@ -1781,6 +1788,8 @@ export class UniversalSession implements DispatchSession {
 					this.applyContextUsage(conv, usage.contextTokens, usage.contextWindow);
 					this.scheduleThrottledSnapshot();
 				},
+				onCompactionUpdate: (update) => this.handleCompactionUpdate(turn, update),
+				onCompactionSummaryChunk: (chunk) => this.handleCompactionSummaryChunk(turn, chunk),
 				onPlanUpdate: (steps) => {
 					this.updatePlan(steps, undefined, conv.id);
 				},
@@ -1998,6 +2007,121 @@ export class UniversalSession implements DispatchSession {
 	}
 
 	/**
+	 * ACP `compaction_update` → the existing compaction banner / summary card.
+	 * The terminal frame carries the complete summary; a chunk-only engine still
+	 * gets its text from `handleCompactionSummaryChunk`.
+	 */
+	private handleCompactionUpdate(turn: ActiveUniversalTurn, update: AgentCompactionUpdate): void {
+		if (!update.compactionId) return;
+		const status = update.status;
+		if (status === "in_progress") {
+			this.startCompaction(turn, update.compactionId, update.summary);
+			return;
+		}
+		if (status === "completed" || status === "failed" || status === "cancelled") {
+			this.finishCompaction(turn, update.compactionId, status, update.summary, update.error);
+		}
+	}
+
+	private handleCompactionSummaryChunk(turn: ActiveUniversalTurn, chunk: AgentCompactionSummaryChunk): void {
+		if (!chunk.compactionId || !chunk.text) return;
+		// ACP: the first frame seen for an id creates the compaction, so a chunk may
+		// arrive before the in_progress update. Treat it as the start.
+		if (turn.compaction?.id !== chunk.compactionId) this.startCompaction(turn, chunk.compactionId);
+		const state = turn.compaction;
+		if (state?.id === chunk.compactionId) state.summary += chunk.text;
+	}
+
+	private startCompaction(turn: ActiveUniversalTurn, compactionId: string, summary?: string): void {
+		if (this.activeTurns.get(turn.conv.id) !== turn) return;
+		if (turn.compaction?.id === compactionId) {
+			if (summary) turn.compaction.summary = summary;
+			return;
+		}
+		const stats = this.ensureStats(turn.conv);
+		const tokens = stats.contextUsage.tokens;
+		const percent = stats.contextUsage.percent;
+		const reason = turn.manualCompact ? "manual" : percent !== null && percent >= 100 ? "overflow" : "threshold";
+		const compaction: ActiveCompaction = {
+			id: compactionId,
+			reason,
+			startedAt: Date.now(),
+			summary: summary ?? "",
+			...(typeof tokens === "number" && Number.isFinite(tokens) ? { tokensBefore: tokens } : {}),
+		};
+		turn.compaction = compaction;
+		this.flushSnapshot();
+	}
+
+	private finishCompaction(
+		turn: ActiveUniversalTurn,
+		compactionId: string,
+		status: "completed" | "failed" | "cancelled",
+		summary?: string,
+		error?: string,
+	): void {
+		const live = this.activeTurns.get(turn.conv.id) === turn;
+		const state = turn.compaction?.id === compactionId ? turn.compaction : undefined;
+		const text = (summary ?? "").trim() || state?.summary.trim() || "";
+		const tokensBefore = state?.tokensBefore;
+		if (turn.compaction?.id === compactionId) turn.compaction = undefined;
+
+		if (status === "failed") {
+			const detail = (error ?? "").trim();
+			this.emitNotice(
+				"error",
+				`压缩失败${detail ? `：${detail}` : ""}`,
+				`Compaction failed${detail ? `: ${detail}` : ""}`,
+			);
+			this.flushSnapshot();
+			return;
+		}
+		if (status === "cancelled") {
+			this.emitNotice("info", "压缩已取消", "Compaction cancelled");
+			this.flushSnapshot();
+			return;
+		}
+		if (!text) {
+			this.flushSnapshot();
+			return;
+		}
+
+		const cardId = `c-${compactionId}`;
+		if (turn.conv.messages.some((m) => m.id === cardId)) {
+			// The SDK can duplicate terminal compact_result frames; the first one
+			// already inserted the card (and split the stretch).
+			this.flushSnapshot();
+			return;
+		}
+		const card: UiMessage = {
+			id: cardId,
+			role: "compactionSummary",
+			content: [{ type: "text", text }],
+			timestamp: Date.now(),
+			...(tokensBefore !== undefined ? { tokensBefore } : {}),
+			// Claude's folded history lives in the CLI/transcript, not in a card-local
+			// `compactedMessages` list: the "view compacted history" action would 404.
+			historyAvailable: false,
+		};
+		// Put the card where the compaction finished: flush what came before, insert
+		// the card, then open a fresh assistant stretch for what follows.
+		if (live) this.flushAssistantStretch(turn);
+		turn.conv.messages.push(card);
+		if (live) {
+			const now = Date.now();
+			turn.streamingMessage = {
+				id: `a-${now}-${randomUUID().slice(0, 6)}`,
+				role: "assistant",
+				content: [],
+				timestamp: now,
+				model: this.currentModel,
+			};
+		}
+		if (!turn.conv.isEphemeral) this.store.queueWrite(turn.cwd, turn.conv);
+		this.flushSnapshot();
+	}
+
+	/**
 	 * Move the in-progress assistant message (and any settled tool results) into
 	 * the transcript and reset the per-stretch accumulators. Used both at turn end
 	 * and when a steering message splits the turn.
@@ -2111,6 +2235,9 @@ export class UniversalSession implements DispatchSession {
 		// 在 settle 之前数：settle 会把仍 streaming 的原生子行标成 unknown。
 		noteAcpSubagentTurnEnd(this.acpHost(), turn.conv.id);
 		turn.settleSubagents?.();
+		// A terminal frame that never arrived must not leave a banner (or a compaction
+		// gate) behind; the turn is over either way.
+		turn.compaction = undefined;
 		if (this.activeTurns.size === 0 && this.snapshotTimer) {
 			clearTimeout(this.snapshotTimer);
 			this.snapshotTimer = null;

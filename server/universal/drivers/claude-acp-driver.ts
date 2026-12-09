@@ -84,12 +84,19 @@ export class ClaudeAcpDriver extends AcpAgentDriver {
 	}
 
 	/**
-	 * Opt in to ACP native subagent child sessions (the RFD form) and plan operations
-	 * (`plan_update` / `plan_removed`, including approved `ExitPlanMode` markdown plans).
+	 * Opt in to ACP native subagent child sessions (the RFD form), plan operations
+	 * (`plan_update` / `plan_removed`, including approved `ExitPlanMode` markdown plans)
+	 * and the compaction lifecycle (`compaction_update` / `compaction_summary_chunk`).
+	 * Without `session.compaction` the adapter falls back to a synthetic
+	 * "Compact conversation" tool call that carries no summary.
 	 */
 	protected override getInitializeOptions(): AcpInitializeOptions {
 		return {
-			clientCapabilities: { ...DEFAULT_CLIENT_CAPABILITIES, subagents: {} },
+			clientCapabilities: {
+				...DEFAULT_CLIENT_CAPABILITIES,
+				subagents: {},
+				session: { compaction: {} },
+			},
 		};
 	}
 

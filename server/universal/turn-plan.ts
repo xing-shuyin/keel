@@ -70,6 +70,19 @@ export function applyToolCallArgs(
 }
 
 /**
+ * One in-flight context compaction reported by an ACP engine. The summary is
+ * accumulated from `compaction_summary_chunk` and replaced by the complete
+ * `summary` on the terminal frame when the engine sends one.
+ */
+export interface ActiveCompaction {
+	id: string;
+	reason: string;
+	startedAt: number;
+	summary: string;
+	tokensBefore?: number;
+}
+
+/**
  * 一个在跑的回合（`UniversalSession.activeTurns` 的值）。字段写者仍只有会话本体，
  * 这里只提供形状给 `steer` / 收口 / 插队判定共用。
  */
@@ -99,6 +112,10 @@ export interface ActiveUniversalTurn {
 	abortController: AbortController;
 	checkpointTimer?: ReturnType<typeof setTimeout> | null;
 	settleSubagents?: () => void;
+	/** The prompt was `/compact …`; an ACP compaction in this turn is user-triggered. */
+	manualCompact?: boolean;
+	/** In-flight ACP compaction; cleared by its terminal frame or by turn end. */
+	compaction?: ActiveCompaction;
 }
 
 /**

@@ -294,53 +294,57 @@ export function CompactionCard({
 							<Markdown text={text} />
 						</div>
 						<div className="compaction-hint">{t("compactionKeptHint")}</div>
-						<div className="compacted-history-action">
-							<button
-								type="button"
-								className="compacted-history-toggle-btn"
-								data-disclosure=""
-								onClick={toggleHistory}
-								aria-expanded={historyOpen}
-							>
-								<span className="compacted-history-chevron">
-									{historyOpen ? <FiChevronDown /> : <FiChevronRight />}
-								</span>
-								<FiClock className="compacted-history-clock-icon" />
-								<span className="compacted-history-btn-text">
-									{historyOpen ? t("hideCompactedHistory") : t("viewCompactedHistory")}
-								</span>
-								{historyState.status === "ready" && historyState.messages.length > 0 && (
-									<span className="compacted-history-count-pill">
-										{t("compactedHistoryTurns", { count: historyState.messages.length })}
-									</span>
-								)}
-							</button>
-						</div>
-						{historyOpen && (
-							<div className="compacted-history-panel">
-								{historyState.status === "loading" && (
-									<div className="compacted-history-loading">
-										<span className="compact-pulse" />
-										<span>{t("compactedHistoryLoading")}</span>
-									</div>
-								)}
-								{historyState.status === "error" && (
-									<div className="compacted-history-error">
-										<span>
-											{historyState.error === "compactedHistoryNotFound" ||
-											historyState.error === "Compaction entry not found"
-												? t("compactedHistoryNotFound")
-												: historyState.error || t("compactedHistoryEmpty")}
+						{message.historyAvailable !== false && (
+							<>
+								<div className="compacted-history-action">
+									<button
+										type="button"
+										className="compacted-history-toggle-btn"
+										data-disclosure=""
+										onClick={toggleHistory}
+										aria-expanded={historyOpen}
+									>
+										<span className="compacted-history-chevron">
+											{historyOpen ? <FiChevronDown /> : <FiChevronRight />}
 										</span>
+										<FiClock className="compacted-history-clock-icon" />
+										<span className="compacted-history-btn-text">
+											{historyOpen ? t("hideCompactedHistory") : t("viewCompactedHistory")}
+										</span>
+										{historyState.status === "ready" && historyState.messages.length > 0 && (
+											<span className="compacted-history-count-pill">
+												{t("compactedHistoryTurns", { count: historyState.messages.length })}
+											</span>
+										)}
+									</button>
+								</div>
+								{historyOpen && (
+									<div className="compacted-history-panel">
+										{historyState.status === "loading" && (
+											<div className="compacted-history-loading">
+												<span className="compact-pulse" />
+												<span>{t("compactedHistoryLoading")}</span>
+											</div>
+										)}
+										{historyState.status === "error" && (
+											<div className="compacted-history-error">
+												<span>
+													{historyState.error === "compactedHistoryNotFound" ||
+													historyState.error === "Compaction entry not found"
+														? t("compactedHistoryNotFound")
+														: historyState.error || t("compactedHistoryEmpty")}
+												</span>
+											</div>
+										)}
+										{historyState.status === "ready" && historyState.messages.length === 0 && (
+											<div className="compacted-history-empty">{t("compactedHistoryEmpty")}</div>
+										)}
+										{historyState.status === "ready" && historyState.messages.length > 0 && (
+											<CompactedHistoryStream messages={historyState.messages} renderMessage={renderMessage} />
+										)}
 									</div>
 								)}
-								{historyState.status === "ready" && historyState.messages.length === 0 && (
-									<div className="compacted-history-empty">{t("compactedHistoryEmpty")}</div>
-								)}
-								{historyState.status === "ready" && historyState.messages.length > 0 && (
-									<CompactedHistoryStream messages={historyState.messages} renderMessage={renderMessage} />
-								)}
-							</div>
+							</>
 						)}
 					</div>
 				)}

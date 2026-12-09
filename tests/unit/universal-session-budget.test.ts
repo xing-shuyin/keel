@@ -27,8 +27,10 @@ const SESSION = join(ROOT, "server", "universal", "universal-session.ts");
  * 2026-12-09：未决审批投影进 UiState.pendingApprovals（+13），5509 → 5522。
  * 2026-12-09：回合收尾子代理普查在 finalizeTurn 里挂一行（+3），5522 → 5525；
  * 统计本体在 acp-subagent-runtime.ts。
+ * 2026-12-09：ACP 压缩生命周期映射到现有横幅/摘要卡（+127），5525 → 5652。
+ * 压缩卡与横幅本来就是本会话的回合 UI 投影，和流式消息/工具卡同一层；没有新存储。
  */
-const BUDGET = 5525;
+const BUDGET = 5652;
 
 function lines(path: string): number {
 	// 与 `wc -l` 同口径（只数换行），文档里的基线数字才对得上。
