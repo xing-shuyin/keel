@@ -512,5 +512,9 @@ export class ClientRuntime {
 			conv.finishRetire();
 		}
 		this.registry.clearActive();
+		// 这个客户端没了，它那份宿主 UI 上下文（widgets / statuses / 挂起 dialog）也到头：
+		// 不收的话缓存里的旧上下文会在**同一个 clientId 再连上来时被复用**，而它的
+		// `activeConversationId` 闭包指着这个已死的运行时 —— 按会话归属的条目从此全都不可见。
+		this.options.uiBridge?.()?.dispose?.();
 	}
 }

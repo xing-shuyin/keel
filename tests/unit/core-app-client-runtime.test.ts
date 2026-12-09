@@ -940,4 +940,27 @@ describe("app · ClientRuntime × 宿主桌面部（issue #1130：推帧不销�
 		webUi.releaseConversation("a");
 		expect(webUi.entryCount("a")).toBe(0);
 	});
+
+	it("dispose 收口每客户端一份的 UI 桥（同 clientId 再连不会复用指向死运行时的上下文）", () => {
+		const webUi = new WebUIContext(() => {});
+		const portDispose = vi.fn(() => webUi.dispose());
+		const { runtime } = makeRuntime({
+			uiBridge: () =>
+				({
+					...fakeUiBridgePort({ dialogs: webUi.dialogs, overlays: webUi.overlays }),
+					dispose: portDispose,
+				}) as never,
+		});
+		runtime.createConversation({ id: "c1", kind: "user", createdAt: 1 });
+		webUi.forConversation("c1").setStatus("my-ext", "ready");
+		expect(webUi.entryCount("c1")).toBe(1);
+
+		runtime.dispose();
+		expect(portDispose).toHaveBeenCalledTimes(1);
+		expect(webUi.entryCount("c1")).toBe(0);
+
+		// dispose 幂等：端口只收口一次
+		runtime.dispose();
+		expect(portDispose).toHaveBeenCalledTimes(1);
+	});
 });
