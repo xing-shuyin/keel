@@ -113,6 +113,9 @@ const MOUNT_POINTS = [
 	"packages/keel/src/app/communication-host.ts",
 	"packages/keel/src/app/tool-gating.ts",
 	"packages/keel/src/subagents.ts",
+	// pi 内置扩展（codemode / tool-search）的挂载点：清单从 pi 自己的 `builtInExtensions` 读，
+	// 会话在 `session-opener.ts` 里装配（#1133）。
+	"packages/keel/src/adapters/sdk/pi-builtin-extensions.ts",
 	"server/tool-bridge-host.ts",
 	"server/device-center/bot-tool-face.ts",
 	"server/sdk-builtin-extensions.ts",
@@ -147,6 +150,8 @@ const PI_MOUNT_POINTS = [
 	"packages/keel/src/app/communication-host.ts",
 	"packages/keel/src/app/tool-gating.ts",
 	"packages/keel/src/subagents.ts",
+	// pi 内置扩展的挂载点（内置引擎建会话时装配）。
+	"packages/keel/src/adapters/sdk/pi-builtin-extensions.ts",
 	// 组合根：`hostTools` 端口（schedule / present_files / skill）的定义在这里构造。
 	"server/index.ts",
 ];

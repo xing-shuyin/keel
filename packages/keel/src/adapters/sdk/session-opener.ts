@@ -19,6 +19,7 @@ import type { TranscriptPlacement } from "../../contracts/transcript.js";
 import type { PromptRenderBinding } from "../../contracts/prompt-render.js";
 import { createPromptRenderExtension } from "./prompt-render.js";
 import { createRequestReminderExtension, type RequestReminder } from "./request-reminder.js";
+import { PI_HOST_OWNED_BUILTIN_EXTENSIONS, piSessionBuiltinExtensions } from "./pi-builtin-extensions.js";
 
 export interface OpenSessionOptions {
 	cwd: string;
@@ -195,17 +196,27 @@ export async function openTurnSession(opts: OpenSessionOptions): Promise<OpenedS
 	let session: AgentSession;
 	try {
 		/**
-		 * 内联扩展（两个都是「宿主给端口才挂」）：提示词覆写（`before_agent_start`）与每轮尾部提醒
-		 * （`context`）。两个端口都没给 = 一个扩展都不加，提示词与请求维持 SDK 默认。
+		 * 扩展工厂分两批：
+		 * - **pi 的 MCP 暴露语义扩展**（`codemode` / `tool-search`）：pi 1.8 起它们是内置扩展，只有
+		 *   CLI 会把它们塞进 `extensionFactories`。缺了它们，`exposure: "codemode"`（默认）与
+		 *   `deferred` 的 MCP 工具就没有任何调用路径（issue #1133）；清单单一来源见
+		 *   `pi-builtin-extensions.ts`，宿主接管的 `mcp` 在那里剔除。
+		 * - **宿主端口**（两个都是「给了才挂」）：提示词覆写（`before_agent_start`）与每轮尾部提醒
+		 *   （`context`）。没给 = 不挂，提示词与请求维持 SDK 默认。
 		 */
 		const extensionFactories = [
+			...(await piSessionBuiltinExtensions()),
 			...(opts.promptRender ? [createPromptRenderExtension(opts.promptRender)] : []),
 			...(opts.requestReminder ? [createRequestReminderExtension(() => opts.requestReminder)] : []),
 		];
 		const services = await createAgentSessionServices({
 			cwd,
 			agentDir,
-			...(extensionFactories.length > 0 ? { resourceLoaderOptions: { extensionFactories } } : {}),
+			resourceLoaderOptions: {
+				extensionFactories,
+				// `+builtin:mcp` 也拉不回来：同一批服务器只能有一个连接方（宿主 MCP 桥）。
+				disabledBuiltinExtensions: [...PI_HOST_OWNED_BUILTIN_EXTENSIONS],
+			},
 		});
 		const extensionToolNames = [...(services?.resourceLoader?.getExtensions?.()?.extensions ?? [])].flatMap((ext) =>
 			ext.tools instanceof Map ? [...ext.tools.keys()] : [],

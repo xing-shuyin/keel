@@ -23,13 +23,13 @@ Web UI ──ws──> UniversalAgentService(engine: "pi-acp")
 
 ## 与内置 `pi` 引擎的区别（别再混为一谈）
 
-|          | `pi`（主引擎）                                           | `pi-acp`（本引擎）                                         |
-| -------- | -------------------------------------------------------- | ---------------------------------------------------------- |
-| 跑在哪   | 宿主进程内，SDK `createAgentSessionServices`             | 独立子进程：`pi --mode rpc`                                |
-| 工具面   | 宿主注册的内核工具 + 插件 + MCP 桥工具（含宿主内部 MCP） | pi CLI 自己的工具与扩展；**宿主内部 MCP 不可用**（见下）   |
-| 会话存储 | keel 转录（`<agentDir>/sessions` 等，按放置单源）        | pi 自己的 session 文件 + `universal-sessions/pi-acp/` 索引 |
-| MCP      | 宿主 MCP 桥（`server/mcp-bridge.ts`）连接                | **pi 内置 MCP 扩展**读 `mcp.json` 自己连                   |
-| 模型表   | SDK `ModelRuntime`                                       | `pi --list-models`（`<provider>/<model>`）                 |
+|          | `pi`（主引擎）                                                                                              | `pi-acp`（本引擎）                                                              |
+| -------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| 跑在哪   | 宿主进程内，SDK `createAgentSessionServices`                                                                | 独立子进程：`pi --mode rpc`                                                     |
+| 工具面   | 宿主注册的内核工具 + 插件 + MCP 桥工具（含宿主内部 MCP）；`codemode` / `tool_search` 由宿主装配 pi 内置扩展 | pi CLI 自己的工具与扩展（含 pi 的 `mcp` 扩展）；**宿主内部 MCP 不可用**（见下） |
+| 会话存储 | keel 转录（`<agentDir>/sessions` 等，按放置单源）                                                           | pi 自己的 session 文件 + `universal-sessions/pi-acp/` 索引                      |
+| MCP      | 宿主 MCP 桥（`server/mcp-bridge.ts`）连接                                                                   | **pi 内置 MCP 扩展**读 `mcp.json` 自己连                                        |
+| 模型表   | SDK `ModelRuntime`                                                                                          | `pi --list-models`（`<provider>/<model>`）                                      |
 
 ## MCP：靠 pi 自己的 `mcp.json`，不走 ACP
 

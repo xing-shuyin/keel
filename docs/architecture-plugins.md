@@ -352,6 +352,8 @@ HTTP MCP 卡片的 OAuth 登录通过 `mcp_oauth_start {reqId,name,scope}` 发�
 
 ## MCP 工具桥（server/mcp-bridge.ts）
 
+**暴露语义由 pi 的内置扩展提供（`codemode` / `tool-search`，issue #1133）**：pi 1.8 起这两件从内核搬成了**内置扩展**，只有 CLI 的 `main` 会把它们放进 `resourceLoaderOptions.extensionFactories`。宿主只调 SDK 建会话时一个都不传，会话里就没有 `codemode` / `tool_search` —— 而本桥的默认暴露方式正是 `exposure: "codemode"`（与 pi 同口径）、`deferred` 靠 `tool_search` 按需加载，于是服务器连上了、工具也注册了，模型却**没有任何调用路径**；宿主侧的门控（`applyAgentToolsGating()` 把非 `direct` 的 MCP 工具移出活跃集、有 `deferred` 时拉起 `tool_search`）与 `codemodeMode` 的 settingsManager 覆盖也一直按「这两个工具存在」在写。修法：清单唯一来源 `packages/keel/src/adapters/sdk/pi-builtin-extensions.ts`★（从 pi 自己的 `dist/extensions/index.js: builtInExtensions` 读，取不到时回落到根导出），`packages/keel/src/adapters/sdk/session-opener.ts` 在每次建会话时装配；`server/sdk-builtin-extensions.ts` 只是同一份清单的库存投影（`hidden` + 只读）。**会话只装这两个**：`mcp` 由本桥独占连接（`disabledBuiltinExtensions` 钉死，`+builtin:mcp` 也拉不回来 —— 放进来会双连同一批服务器并抢注同名 `mcp__<server>__<tool>`），`llama.cpp` 是模型 provider、与 MCP 无关，行为面另算不捎带。守卫：`tests/unit/pi-builtin-extensions.test.ts`。
+
 > 外部引擎（claude / codex / agy / opencode / dsh）由 `server/universal/engine-mcp.ts` 把这里的服务器翻成各自的 `--mcp-config` / ACP `mcpServers`；独立引擎 `pi-acp` 则**不收 ACP `mcpServers`**（`pi-acp` 适配器不支持），由 pi 内置 MCP 扩展读同一份 `mcp.json` 自己连 —— 见 [`architecture-pi-acp-engine.md`](architecture-pi-acp-engine.md#mcp靠-pi-自己的-mcpjson不走-acp)。
 
 **项目归属**：Bridge 与监视器按项目隔离，连接及回收边界见上文「MCP 项目运行时」。管理操作在 await 前捕获项目目录，避免管理页读写 B 的配置却重载 A 的实例。
