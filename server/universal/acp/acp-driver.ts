@@ -198,6 +198,8 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 	private active?: ActiveAcpRun;
 	private nativeSlashCommands: AcpAvailableCommand[] = [];
 	private slashCommandsChanged = false;
+	/** `initialize` advertisement of `session/load`, memoized so a replay never spawns a CLI twice for nothing. */
+	private replayLoadSupported: boolean | undefined;
 	private approvalSeq = 0;
 	/**
 	 * 单源三态：`unknown`（还没协商）/ `supported` / `unsupported`。
@@ -1278,6 +1280,9 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 	 */
 	override async replaySession(sessionId: string, sink: AgentEventSink): Promise<boolean> {
 		if (this.disposed || this.active || !sessionId) return false;
+		// The advertisement is a property of the agent binary: once it says "no load", stop paying
+		// for a process spawn on every conversation switch.
+		if (this.replayLoadSupported === false) return false;
 		const cwd = this.cwd;
 		const launch = this.resolveLaunchAsync ? await this.resolveLaunchAsync(cwd) : this.resolveLaunch(cwd);
 		const spawned = spawnChildPiped({
@@ -1406,6 +1411,7 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 			const caps = initResult.agentCapabilities;
 			const sessionCaps = caps?.sessionCapabilities ?? caps?.session_capabilities;
 			const canLoadSession = caps?.loadSession === true || (caps?.loadSession !== false && !sessionCaps?.resume);
+			this.replayLoadSupported = canLoadSession;
 			if (!canLoadSession) return false;
 			sink.onSubagentReset?.();
 			await connection.request(
@@ -1425,6 +1431,9 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 			settled = true;
 			if (this.active === run) this.active = undefined;
 			await connection.stop();
+			// Same per-run cleanup a live turn runs (codex's model-rewrite proxy listens on a loopback
+			// port and is only closed here), so a replay cannot outlive its own run state.
+			await this.afterRunCleanup().catch(() => undefined);
 			finish();
 		}
 	}

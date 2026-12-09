@@ -1243,6 +1243,31 @@ describe("AcpAgentDriver", () => {
 		expect(onSubagentReset).not.toHaveBeenCalled();
 		expect(child.messages.some((m) => m.method === "session/load")).toBe(false);
 		expect(child.stdin.writableEnded).toBe(true);
+
+		// 能力是二进制的属性：记住了就不再为每次切换会话白起一个进程。
+		expect(await driver.replaySession("root-1", sink as unknown as AgentEventSink)).toBe(false);
+		expect(spawnMock).toHaveBeenCalledTimes(1);
+	});
+
+	it("runs the same per-run cleanup a live turn runs after a replay", async () => {
+		class CleanupAcpDriver extends TestAcpDriver {
+			cleanups = 0;
+			protected override async afterRunCleanup(): Promise<void> {
+				this.cleanups += 1;
+			}
+		}
+		const child = makeFakeChild((msg) => {
+			if (msg.method === "initialize") return { protocolVersion: 1, agentCapabilities: { loadSession: true } };
+			if (msg.method === "session/load") return { sessionId: "root-1" };
+			return undefined;
+		});
+		spawnMock.mockReturnValueOnce(child);
+		const sink = makeSink();
+		const driver = new CleanupAcpDriver(process.cwd());
+
+		expect(await driver.replaySession("root-1", sink as unknown as AgentEventSink)).toBe(true);
+		// codex-acp 的模型改写代理只听在回环端口上，关它靠的正是这一钩子。
+		expect(driver.cleanups).toBe(1);
 	});
 
 	it("maps ACP sessionUpdate=plan entries to normalized PlanStep[] and ignores replayed plan updates", async () => {
