@@ -64,7 +64,14 @@ export function buildProjectsFrame(projects: readonly ProjectSummary[]): ServerM
 	return { type: "projects", projects: [...projects] };
 }
 
-async function readProjects(input: PushProjectsInput): Promise<ProjectSummary[]> {
+/**
+ * 读这一帧的项目列表；**读不出来返回 `undefined`**（= 这次没有答案，不是「一个项目都没有」）。
+ *
+ * 空数组是**权威答案**：客户端收到就会把已渲染的项目行和那份首屏缓存一起换掉（`projects` reducer 还写
+ * `pi-web-recent-projects`）。所以存储读失败（`client-state.json` 拒写 / 读盘异常）不能折成空帧，
+ * 否则一次读失败就把用户的项目列表从界面上抹掉，刷新也回不来（与 `sessions` 域 #1132 同一条判据）。
+ */
+async function readProjects(input: PushProjectsInput): Promise<ProjectSummary[] | undefined> {
 	try {
 		const recent = await input.source.recent(input.clientId);
 		return orderProjects({
@@ -74,14 +81,19 @@ async function readProjects(input: PushProjectsInput): Promise<ProjectSummary[]>
 			cwdName: input.source.nameOf?.(input.cwd),
 		});
 	} catch {
-		// 读不出来就发空帧（不抛）：客户端自己会把当前 cwd 补回列表，这里不去猜墓碑。
-		return [];
+		return undefined;
 	}
 }
 
-/** 推一帧 `projects`：最近列表按上面的规则补上当前 cwd，通道已关时不发但仍把列表交回去。 */
+/**
+ * 推一帧 `projects`：最近列表按上面的规则补上当前 cwd，通道已关时不发但仍把列表交回去。
+ *
+ * 读失败时**不发帧**（未知 ≠ 空）：客户端手上那份列表是它唯一的输入，空帧会把它清掉；
+ * 下一次真实触发（切项目 / 新转录落盘 / 重连）会再推一次正确的。
+ */
 export async function pushProjects(input: PushProjectsInput): Promise<ProjectSummary[]> {
 	const projects = await readProjects(input);
+	if (!projects) return [];
 	if (!input.transport.isClosed()) input.transport.send(buildProjectsFrame(projects));
 	return projects;
 }

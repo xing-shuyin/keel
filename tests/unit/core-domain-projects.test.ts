@@ -156,7 +156,7 @@ describe("projects 帧（domains/projects）", () => {
 		expect(projects[RECENT_PROJECTS_MAX - 1]).toEqual(recent[RECENT_PROJECTS_MAX - 2]);
 	});
 
-	it("最近列表读不出来：发空帧、不抛", async () => {
+	it("最近列表读不出来：不发帧（未知 ≠ 空）、不抛", async () => {
 		const { sent, transport } = transportStub();
 		const projects = await pushProjects({
 			transport,
@@ -171,10 +171,11 @@ describe("projects 帧（domains/projects）", () => {
 		});
 
 		expect(projects).toEqual([]);
-		expect(sent).toEqual([{ type: "projects", projects: [] }]);
+		// 空帧是权威答案：客户端收到会把已渲染的项目行与首屏缓存一起换掉。读失败 = 这次没有答案。
+		expect(sent).toEqual([]);
 	});
 
-	it("墓碑读不出来：同样发空帧、不抛", async () => {
+	it("墓碑读不出来：同样不发帧、不抛", async () => {
 		const { sent, transport } = transportStub();
 		const projects = await pushProjects({
 			transport,
@@ -189,7 +190,7 @@ describe("projects 帧（domains/projects）", () => {
 		});
 
 		expect(projects).toEqual([]);
-		expect(sent).toEqual([{ type: "projects", projects: [] }]);
+		expect(sent).toEqual([]);
 	});
 
 	it('帧形状固定是 `{ type: "projects", projects }`', async () => {

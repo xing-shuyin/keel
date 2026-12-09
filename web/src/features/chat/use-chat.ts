@@ -16,6 +16,7 @@ import type { Notice, TerminalMeta } from "../../state/chat/types";
 import { makeTerminalBridge, type TerminalOwnerKind, type TerminalWriter } from "../../terminal-bridge";
 import type { ClientMessage, UiPendingQuestion } from "../../types";
 import { currentUiLocale, UI_LOCALE_EVENT } from "../../ui-locale.js";
+import { transitionConfirmed } from "../../transition-confirm";
 import { recordUsageSample } from "../../usage-history";
 
 function readUiLocale(): string {
@@ -181,22 +182,9 @@ export function useChat() {
 			return () => clearTimeout(timer);
 		}
 		const cur = chat.state;
-		if (cur && chat.ready && chat.transition.kind !== "cwd") {
-			const normTarget = (chat.transition.target ?? "").trim().replace(/\\/g, "/").toLowerCase();
-			const normSid = (cur.sessionId ?? "").trim().replace(/\\/g, "/").toLowerCase();
-			const normFile = (cur.sessionFile ?? "").trim().replace(/\\/g, "/").toLowerCase();
-			const normCid = (cur.conversationId ?? "").trim().replace(/\\/g, "/").toLowerCase();
-			if (
-				normTarget &&
-				(normSid === normTarget ||
-					normFile === normTarget ||
-					normCid === normTarget ||
-					(normSid && (normSid.includes(normTarget) || normTarget.includes(normSid))) ||
-					(normFile && (normFile.includes(normTarget) || normTarget.includes(normFile))))
-			) {
-				dispatch({ type: "transition_clear" });
-				return;
-			}
+		if (chat.ready && transitionConfirmed({ kind: chat.transition.kind, target: chat.transition.target, state: cur })) {
+			dispatch({ type: "transition_clear" });
+			return;
 		}
 		const iv = setInterval(() => {
 			if (Date.now() - (chat.transition?.startedAt ?? 0) > 20_000) {

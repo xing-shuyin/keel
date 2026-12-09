@@ -149,7 +149,10 @@ export function sendClientMessage(deps: SendMessageDeps, msg: ClientMessage, con
 			dispatch({
 				type: "transition_start",
 				kind: "new_chat",
-				target: curState.cwd,
+				// 新建对话的确认信号是「活动对话换了身份」，不是一个路径：`+` 在自己项目里点不会切工作区，
+				// 服务端也就没有 `transition_progress … done` 可等。把发出前那条对话 id 记进 `target`，
+				// 收尾判据见 `web/src/transition-confirm.ts`（#1153）。
+				target: curState.conversationId ?? "",
 				progress: 22,
 				textKey: "transitionNewChat",
 			});
