@@ -30,8 +30,7 @@ import { useUnreadConversationKeys } from "./unread-conversations";
 import { useTheme } from "./theme";
 import { useWallpaperEffect } from "./wallpaper";
 import { showBanner, dismissBanner, dismissBannersWhere } from "./banner-notice";
-import { registerAttachmentSink, registerSessionSwitchSink, composeToComposer, focusComposer } from "./composer-bridge";
-import { appendDraftAttachments } from "./composer-draft";
+import { registerSessionSwitchSink, composeToComposer, focusComposer } from "./composer-bridge";
 import { useInlineToolContinue } from "./features/messages/use-inline-tool-continue";
 
 type ViewName = import("./components/BarItem").ViewName;
@@ -79,10 +78,6 @@ export function App() {
 		document.title = instanceName ? `[${instanceName}] ${base}` : base;
 	}, [cwd, chat.projects, projectTitle, instanceName, t]);
 	const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
-	useEffect(() => {
-		registerAttachmentSink((items) => setAttachments((prev) => appendDraftAttachments(prev, items)));
-		return () => registerAttachmentSink(null);
-	}, []);
 	const [viewChosen, setView] = useState<ViewName>(() =>
 		new URLSearchParams(window.location.search).get("view") === "devices" ? "devices" : "chat",
 	);

@@ -306,11 +306,11 @@ describe("shared drafts by file", () => {
 		try {
 			await expect(b.save("s", "new", 101)).rejects.toThrow();
 			await expect(b.clear("s")).rejects.toThrow();
-			expect(await a.get("s")).toEqual({ text: "old", ts: 100 });
+			expect(await a.get("s")).toEqual({ text: "old", attachments: [], ts: 100 });
 		} finally {
 			rmSync(dbPath, { recursive: true, force: true });
 		}
 		await b.save("s", "retry", 101);
-		expect(await a.get("s")).toEqual({ text: "retry", ts: 101 });
+		expect(await a.get("s")).toEqual({ text: "retry", attachments: [], ts: 101 });
 	});
 });

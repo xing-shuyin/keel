@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
-	advanceComposerSession,
 	appendDraftAttachments,
+	draftAttachmentRef,
 	applyTemplateFill,
 	mergeRecalledDraft,
 	selectDraftToRestore,
 	shouldCarryOverDraft,
 	shouldPreserveDraftOnSwitch,
 	shouldConfirmTemplateFill,
+	toDraftAttachments,
 	type DraftAttachment,
 } from "../../web/src/composer-draft.js";
 
@@ -143,11 +144,27 @@ describe("selectDraftToRestore", () => {
 	it("新的赢：本地新用本地，服务端新用服务端", () => {
 		expect(selectDraftToRestore({ text: "server", ts: 100 }, { text: "local", ts: 200 }, 0)).toEqual({
 			text: "local",
+			attachments: [],
 			ts: 200,
 		});
 		expect(selectDraftToRestore({ text: "server", ts: 300 }, { text: "local", ts: 200 }, 0)).toEqual({
 			text: "server",
+			attachments: [],
 			ts: 300,
+		});
+	});
+
+	it("只有附件没有文字也是一条草稿（引用和文字同等看待，issue #1129）", () => {
+		const shot = { path: "", name: "pasted-shot.png", attachmentHash: "a".repeat(64), mimeType: "image/png" };
+		expect(selectDraftToRestore({ text: "", attachments: [shot], ts: 10 }, null, 0)).toEqual({
+			text: "",
+			attachments: [shot],
+			ts: 10,
+		});
+		expect(selectDraftToRestore(null, { text: "", attachments: [shot], ts: 10 }, 0)).toEqual({
+			text: "",
+			attachments: [shot],
+			ts: 10,
 		});
 	});
 
@@ -169,33 +186,9 @@ describe("selectDraftToRestore", () => {
 		const submitTs = 1_000_000;
 		expect(selectDraftToRestore(null, { text: "新打的字", ts: 1_000_500 }, submitTs)).toEqual({
 			text: "新打的字",
+			attachments: [],
 			ts: 1_000_500,
 		});
-	});
-});
-
-describe("advanceComposerSession（待发附件的会话闸门）", () => {
-	it("首次就绪（prev 为空）→ 不清，只记下水位", () => {
-		expect(advanceComposerSession("", "s1")).toEqual({ key: "s1", clear: false });
-	});
-
-	it("同一个会话的后续快照 → 不清（快照刷新不会误清）", () => {
-		expect(advanceComposerSession("s1", "s1")).toEqual({ key: "s1", clear: false });
-	});
-
-	it("会话换了（新建对话 / 切对话 / 过户 / 切项目）→ 清空待发附件", () => {
-		expect(advanceComposerSession("s1", "s2")).toEqual({ key: "s2", clear: true });
-	});
-
-	it("空 sessionId 的瞬时态（断线重连 / 会话未就绪）→ 不动水位也不清", () => {
-		expect(advanceComposerSession("s1", "")).toEqual({ key: "s1", clear: false });
-		const afterGap = advanceComposerSession(advanceComposerSession("s1", "").key, "s1");
-		expect(afterGap).toEqual({ key: "s1", clear: false });
-	});
-
-	it("先空后换：瞬时态不污染比较，真换会话照样清", () => {
-		const gap = advanceComposerSession("s1", "");
-		expect(advanceComposerSession(gap.key, "s2")).toEqual({ key: "s2", clear: true });
 	});
 });
 
@@ -267,5 +260,55 @@ describe("shouldConfirmTemplateFill & applyTemplateFill (issue #586)", () => {
 		expect(applyTemplateFill("当前草稿", "模板内容", "cancel")).toBeNull();
 		expect(applyTemplateFill("当前草稿  \n", "模板内容", "append")).toBe("当前草稿\n模板内容");
 		expect(applyTemplateFill("当前草稿", "模板内容", "overwrite")).toBe("模板内容");
+	});
+});
+
+describe("draftAttachmentRef / toDraftAttachments（草稿只存引用）", () => {
+	it("粘贴图带 hash → 只留引用，内联 base64 不进草稿", () => {
+		const ref = draftAttachmentRef({
+			path: "",
+			name: "shot.png",
+			imageData: "A".repeat(1000),
+			mimeType: "image/png",
+			attachmentHash: "b".repeat(64),
+			attachmentUrl: `/api/attachment/${"b".repeat(64)}`,
+			size: 1200,
+			key: "paste-1",
+		});
+		expect(ref).toEqual({
+			path: "",
+			name: "shot.png",
+			mode: undefined,
+			attachmentHash: "b".repeat(64),
+			attachmentUrl: `/api/attachment/${"b".repeat(64)}`,
+			mimeType: "image/png",
+			size: 1200,
+			key: "paste-1",
+		});
+		expect(JSON.stringify(ref)).not.toContain("imageData");
+	});
+
+	it("还没换到 hash 的内联附件 → 存不进草稿（返回 null）", () => {
+		expect(draftAttachmentRef({ path: "", name: "shot.png", imageData: "AAA" })).toBeNull();
+		expect(draftAttachmentRef({ path: "", name: "a.txt", fileData: "AAA" })).toBeNull();
+		expect(toDraftAttachments([{ path: "", name: "shot.png", imageData: "AAA" }])).toEqual([]);
+	});
+
+	it("路径引用 / 引用卡片 / 终端 / 对话引用照旧可存", () => {
+		expect(toDraftAttachments([{ path: "src/a.ts", name: "a.ts", mode: "reference", isDir: false }])).toEqual([
+			{ path: "src/a.ts", name: "a.ts", mode: "reference", isDir: false, key: undefined },
+		]);
+		const quote = { text: "原文", messageId: "m1", role: "assistant" };
+		expect(draftAttachmentRef({ path: "", name: "", mode: "quote", quote })).toEqual({
+			path: "",
+			name: "",
+			mode: "quote",
+			quote,
+			key: undefined,
+		});
+		expect(draftAttachmentRef({ path: "/x", name: "zsh", mode: "terminal", terminalId: "t1" })?.terminalId).toBe("t1");
+		expect(
+			draftAttachmentRef({ path: "", name: "对话A", mode: "conversation", conversationId: "c1" })?.conversationId,
+		).toBe("c1");
 	});
 });

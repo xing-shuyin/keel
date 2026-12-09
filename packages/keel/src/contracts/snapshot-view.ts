@@ -72,7 +72,7 @@ export interface SnapshotConversationView {
 	planMode?: boolean;
 	delegateMode?: boolean;
 	delegateConvId?: string | null;
-	draft?: { text: string; ts: number } | null;
+	draft?: import("../composer-drafts.js").ComposerDraftValue | null;
 	pendingApprovals?: UiToolApproval[];
 	pendingQuestion?: import("../protocol.js").UiPendingQuestion | null;
 	/**

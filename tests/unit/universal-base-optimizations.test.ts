@@ -284,7 +284,7 @@ describe("Universal Agent 底座核心优化单测", () => {
 
 			session.flushSnapshot();
 			const snapWithDraftA = foldSnapshotFrames(sentMessages);
-			expect(snapWithDraftA?.draft).toEqual({ text: "未发送的草稿 A", ts: 123456 });
+			expect(snapWithDraftA?.draft).toEqual({ text: "未发送的草稿 A", attachments: [], ts: 123456 });
 
 			await session.newChat();
 			const snapConvB = foldSnapshotFrames(sentMessages);
@@ -293,7 +293,7 @@ describe("Universal Agent 底座核心优化单测", () => {
 
 			await session.switchConversation(convAId);
 			const snapBackToA = foldSnapshotFrames(sentMessages);
-			expect(snapBackToA?.draft).toEqual({ text: "未发送的草稿 A", ts: 123456 });
+			expect(snapBackToA?.draft).toEqual({ text: "未发送的草稿 A", attachments: [], ts: 123456 });
 
 			await session.prompt("直接发送");
 			session.flushSnapshot();

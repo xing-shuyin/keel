@@ -4,6 +4,7 @@ import type { ConversationRegistry } from "../../kernel/conversation/index.js";
 import type { TransportPort } from "../../contracts/ports.js";
 import { removeQueuedByIndexOrText } from "../../queue-utils.js";
 import { ComposerDraftsStore } from "../../composer-drafts.js";
+import type { QueuedPromptAttachment } from "../../protocol-attachments.js";
 
 /** 撤回排队消息要用的会话窄面（实现在 `adapters/sdk/queue-requeue.ts`）。 */
 interface QueueSession {
@@ -30,7 +31,7 @@ export interface ConversationStateOptions {
 
 export interface ConversationStateHandlers {
 	removeQueued(kind: "steer" | "followUp", text: string, index?: number, id?: string): Promise<void>;
-	saveDraft(sessionId: string, text: string, ts: number): Promise<void>;
+	saveDraft(sessionId: string, text: string, ts: number, attachments?: QueuedPromptAttachment[]): Promise<void>;
 	dismissFinishedSubagents(parentId?: string): Promise<void>;
 }
 
@@ -87,10 +88,10 @@ export function createConversationStateHandlers(options: ConversationStateOption
 			options.flushSnapshot();
 		},
 
-		async saveDraft(sessionId, text, ts): Promise<void> {
+		async saveDraft(sessionId, text, ts, attachments): Promise<void> {
 			if (!sessionId) return;
 			try {
-				await options.drafts.save(sessionId, text, ts);
+				await options.drafts.save(sessionId, text, ts, attachments);
 			} catch {
 				// 老实现同口径：草稿存不下不打断输入，但要明说（否则用户以为存住了）。
 				notice(

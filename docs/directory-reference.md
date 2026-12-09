@@ -155,6 +155,7 @@ server/
 ├── managed.ts              # 外部托管实例（自更新：顶栏更新徽标 + 面板）
 ├── attachments.ts          # 附件构建（路径/行范围引用 + imageData/fileData + 视觉桥；内容不注入）
 ├── attachment-store.ts     # 基于 SHA-256 内容寻址（CAS）的附件存储
+├── attachment-upload-route.ts # POST /api/attachment：待发附件进 CAS（草稿只存 hash 引用）
 ├── file-archives.ts        # 见文件头注释
 ├── file-transfer-routes.ts # 见文件头注释
 ├── office-parse.ts         # Office 文档纯文本提取（docx / xlsx，供预览与附件走 file_content 用）
@@ -259,8 +260,8 @@ web/src/
 ├── use-floating-panel.ts # ★ 浮层统一 Hook（scroll/resize 只重算锚点；mousedown/Escape 才关）
 ├── composer-bridge.ts  # ★ 输入框注入桥：宿主（扩展/插件）把内容塞进输入框草稿的模块级 sink 注册点，有单测
 ├── composer-gate.ts    # ★ 发送闸门：`hasSendableContent` / `sendBlockedReason` / `attachmentKey`——「这份草稿为什么发不出去」的唯一判定点（模式×材料×能力），`canSubmit` 与提交分支共用，有单测
-├── composer-draft.ts   # 草稿合并/去重 + advanceComposerSession（附件跟会话走）纯函数，有单测
-├── use-composer-session.ts # 输入框会话绑定 Hook
+├── composer-draft.ts   # 草稿纯函数：合并/去重、引用剥离（toDraftAttachments）、恢复选择（selectDraftToRestore），有单测
+├── upload-attachment.ts # 待发附件进内容寻址库（POST /api/attachment），草稿只存 hash 引用
 ├── caret-visual-line.ts # ★ 输入框光标的首/末视觉行判定（镜像 div 量 offsetTop），供 ↑/↓ 翻输入历史用，有单测 + 真浏览器回归
 ├── prompt-history.ts   # 输入历史（↑/↓）存储
 ├── message-delta.ts    # message_delta 增量 patch 纯函数，有单测

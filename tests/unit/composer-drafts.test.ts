@@ -37,7 +37,7 @@ describe("ComposerDraftsStore", () => {
 		const s = fresh();
 		expect(await s.get("abc")).toBeUndefined();
 		await s.save("abc", "hello", 100);
-		expect(await s.get("abc")).toEqual({ text: "hello", ts: 100 });
+		expect(await s.get("abc")).toEqual({ text: "hello", attachments: [], ts: 100 });
 		await s.save("abc", "   ", 101);
 		expect(await s.get("abc")).toBeUndefined();
 	});
@@ -46,7 +46,7 @@ describe("ComposerDraftsStore", () => {
 		const s = fresh();
 		await s.save("abc", "new", 200);
 		await s.save("abc", "stale", 100);
-		expect(await s.get("abc")).toEqual({ text: "new", ts: 200 });
+		expect(await s.get("abc")).toEqual({ text: "new", attachments: [], ts: 200 });
 	});
 
 	it("clear / pruneSessionFile 只动目标 key", async () => {
@@ -55,7 +55,7 @@ describe("ComposerDraftsStore", () => {
 		await s.save("bbb", "y", 1);
 		await s.pruneSessionFile("/s/2026-09-15T00-00-00-000Z_aaa.jsonl");
 		expect(await s.get("aaa")).toBeUndefined();
-		expect(await s.get("bbb")).toEqual({ text: "y", ts: 1 });
+		expect(await s.get("bbb")).toEqual({ text: "y", attachments: [], ts: 1 });
 		await s.clear("bbb");
 		expect(await s.get("bbb")).toBeUndefined();
 	});
@@ -96,7 +96,7 @@ describe("ComposerDraftsStore", () => {
 			}),
 		);
 		const s2 = new ComposerDraftsStore(file);
-		expect(await s2.get("ok")).toEqual({ text: "v", ts: expect.any(Number) });
+		expect(await s2.get("ok")).toEqual({ text: "v", attachments: [], ts: expect.any(Number) });
 		expect(await s2.get("junk" as string)).toBeUndefined();
 		expect(await s2.get("old")).toBeUndefined();
 	});
@@ -112,5 +112,70 @@ describe("ComposerDraftsStore", () => {
 		expect(existsSync(file)).toBe(false);
 		await store.save("new", "fresh", Date.now());
 		expect((await store.get("new"))?.text).toBe("fresh");
+	});
+});
+
+describe("ComposerDraftsStore · 附件引用与文字同一条草稿（#1129）", () => {
+	const fresh = () => new ComposerDraftsStore(join(mkdtempSync(join(tmpdir(), "drafts-")), "composer-drafts.json"));
+	const shot = {
+		path: "",
+		name: "pasted-shot.png",
+		mimeType: "image/png",
+		size: 1200,
+		attachmentHash: "c".repeat(64),
+		attachmentUrl: `/api/attachment/${"c".repeat(64)}`,
+	};
+
+	it("文字 + 附件 round-trip（附件引用原样回来）", async () => {
+		const s = fresh();
+		await s.save("s1", "草稿图片跨会话测试-请勿发送", 100, [shot]);
+		expect(await s.get("s1")).toEqual({
+			text: "草稿图片跨会话测试-请勿发送",
+			attachments: [shot],
+			ts: 100,
+		});
+	});
+
+	it("只有附件没有文字也存得住（老实现这里会当成空草稿删掉）", async () => {
+		const s = fresh();
+		await s.save("s1", "   ", 100, [shot]);
+		expect(await s.get("s1")).toEqual({ text: "", attachments: [shot], ts: 100 });
+	});
+
+	it("文字与附件都空才算删除", async () => {
+		const s = fresh();
+		await s.save("s1", "x", 100, [shot]);
+		await s.save("s1", "", 101, []);
+		expect(await s.get("s1")).toBeUndefined();
+	});
+
+	it("内联 base64 不落库：写了也会被剥掉", async () => {
+		const s = fresh();
+		await s.save("s1", "带图", 100, [{ ...shot, imageData: "A".repeat(4096), fileData: "B".repeat(4096) }]);
+		const got = await s.get("s1");
+		expect(JSON.stringify(got)).not.toContain("imageData");
+		expect(got?.attachments[0]).toEqual(shot);
+	});
+
+	it("指不到任何东西的引用被丢弃（恢复出来只会是空 chip）", async () => {
+		const s = fresh();
+		await s.save("s1", "x", 100, [{ path: "", name: "空" }, { name: "也只有名字" }, shot]);
+		expect((await s.get("s1"))?.attachments).toEqual([shot]);
+	});
+
+	it("重开库（进程重启）附件引用还在", async () => {
+		const file = join(mkdtempSync(join(tmpdir(), "drafts-")), "composer-drafts.json");
+		await new ComposerDraftsStore(file).save("s1", "文字", 100, [shot]);
+		expect(await new ComposerDraftsStore(file).get("s1")).toEqual({
+			text: "文字",
+			attachments: [shot],
+			ts: 100,
+		});
+	});
+
+	it("peek 同步镜像也带附件（快照出帧用）", async () => {
+		const s = fresh();
+		await s.save("s1", "文字", 100, [shot]);
+		expect(s.peek("s1")).toEqual({ text: "文字", attachments: [shot], ts: 100 });
 	});
 });

@@ -22,6 +22,7 @@ import type {
 	CommandDef,
 	NativeCliConfig,
 	PromptAttachment,
+	QueuedPromptAttachment,
 	ServerMessage,
 	TerminalInfo,
 	ThinkingLevel,
@@ -73,7 +74,7 @@ export interface DispatchSession {
 		clientId?: string;
 	}): Promise<void>;
 	removeQueued(kind: "steer" | "followUp", text: string, index?: number, id?: string): void;
-	saveDraft?(sessionId: string, text: string, ts: number): void;
+	saveDraft?(sessionId: string, text: string, ts: number, attachments?: QueuedPromptAttachment[]): void;
 	abort(): Promise<void>;
 	abortBash(conversationId?: string): Promise<void>;
 	retryLast(): Promise<void>;

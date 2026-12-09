@@ -14,14 +14,16 @@ import {
 	composeToComposer,
 	getComposerTarget,
 	insertTextAtCursor,
+	registerAttachmentRestoreSink,
+	registerAttachmentSink,
 	removeMentionFromComposer,
 } from "../composer-bridge";
-import { appendDraftAttachments } from "../composer-draft";
+import { appendDraftAttachments, fromDraftAttachments, type DraftAttachment } from "../composer-draft";
 import { useT } from "../i18n";
 import { fileToProcessedImage, isRasterImage, type ProcessedImage } from "../image-paste";
 import type { ClientMessage, PromptAttachment } from "../types";
-import { useComposerSessionReset } from "../use-composer-session";
 import type { ChatState, Notice } from "../use-chat";
+import { uploadAttachment } from "../upload-attachment";
 import { randomUuid } from "../uuid";
 
 export interface PendingAttachment {
@@ -162,6 +164,42 @@ export function useChatAttachments({
 	const pasteImageId = useRef(0);
 	const lastVisionWarn = useRef(0);
 
+	/** 附件一进输入框就换内容地址引用：草稿只存 hash（与文字同一条记录），发送链路也用它。 */
+	const persistAttachmentBlob = useCallback(
+		async (key: string, payload: { data: string; name: string; mimeType?: string }) => {
+			try {
+				const stored = await uploadAttachment({
+					data: payload.data,
+					name: payload.name,
+					mimeType: payload.mimeType,
+					clientId: chat.state?.clientId,
+				});
+				setAttachments((prev) =>
+					prev.map((item) =>
+						item.key === key
+							? {
+									...item,
+									attachmentHash: stored.hash,
+									attachmentUrl: stored.url,
+									mimeType: stored.mimeType,
+									size: stored.size,
+									imageData: undefined,
+									fileData: undefined,
+								}
+							: item,
+					),
+				);
+			} catch (error) {
+				// 不静默：附件仍能发出去（内联字节还在），但这份草稿存不住它。
+				pushNotice(
+					"warning",
+					t("attachmentDraftNotSaved", { name: payload.name, error: (error as Error)?.message ?? "" }),
+				);
+			}
+		},
+		[chat.state?.clientId, pushNotice, setAttachments, t],
+	);
+
 	const attachImage = useCallback(
 		(img: ProcessedImage) => {
 			const now = Date.now();
@@ -180,10 +218,12 @@ export function useChatAttachments({
 					name: img.name,
 					imageData: img.data,
 					mimeType: img.mimeType,
+					size: img.size,
 				},
 			]);
+			void persistAttachmentBlob(key, { data: img.data, name: img.name, mimeType: img.mimeType });
 		},
-		[chat.state?.model, pushNotice, setAttachments, t],
+		[chat.state?.model, persistAttachmentBlob, pushNotice, setAttachments, t],
 	);
 
 	const addImageFiles = useCallback(
@@ -262,8 +302,9 @@ export function useChatAttachments({
 					mimeType: f.type || undefined,
 				},
 			]);
+			void persistAttachmentBlob(key, { data: base64, name: f.name, mimeType: f.type || undefined });
 		},
-		[MAX_UPLOAD_BYTES, pushNotice, setAttachments, t],
+		[MAX_UPLOAD_BYTES, persistAttachmentBlob, pushNotice, setAttachments, t],
 	);
 
 	const addLocalFiles = useCallback(
@@ -365,7 +406,29 @@ export function useChatAttachments({
 		send({ type: "abort" });
 	}, [chat.state?.queue, send, setAttachments]);
 
-	useComposerSessionReset(chat.state?.sessionId ?? "", clearAttachments);
+	// 宿主/插件把附件塞进输入框（QQ、matrix、微信…）：追加后照样换成内容地址引用，
+	// 否则这些带 base64 的 chips 只在内存里，草稿存不住。
+	useEffect(() => {
+		registerAttachmentSink((items) => {
+			const incoming = items.map((item) => ({ ...item, key: item.key ?? randomUuid() }));
+			setAttachments((prev) => appendDraftAttachments(prev, incoming));
+			for (const item of incoming) {
+				if (item.attachmentHash) continue;
+				if (item.imageData)
+					void persistAttachmentBlob(item.key!, { data: item.imageData, name: item.name, mimeType: item.mimeType });
+				else if (item.fileData)
+					void persistAttachmentBlob(item.key!, { data: item.fileData, name: item.name, mimeType: item.mimeType });
+			}
+		});
+		return () => registerAttachmentSink(null);
+	}, [persistAttachmentBlob, setAttachments]);
+
+	// 切会话不再无条件清空附件：草稿（文字+附件）由 `useComposerDraft` 按会话整体恢复/清空。
+	// 这里只登记「整批替换」的口，供草稿恢复调用（与追加用的 attachmentSink 分开）。
+	useEffect(() => {
+		registerAttachmentRestoreSink((items) => setAttachments(fromDraftAttachments(items) as PendingAttachment[]));
+		return () => registerAttachmentRestoreSink(null);
+	}, [setAttachments]);
 
 	// eslint-disable-next-line react-hooks/exhaustive-deps -- removeAttachment 只依赖 setAttachments（稳定）
 	const removeAttachmentCb = useCallback(removeAttachment, []);
@@ -387,8 +450,13 @@ export function useChatAttachments({
 				size: processed.size,
 			};
 			setAttachments((prev) => prev.map((item) => (item === target ? replacement : item)));
+			void persistAttachmentBlob(replacement.key!, {
+				data: processed.data,
+				name: replacement.name,
+				mimeType: processed.mimeType,
+			});
 		},
-		[setAttachments],
+		[persistAttachmentBlob, setAttachments],
 	);
 	const searchFilesCb = useCallback(
 		(reqId: number, query: string) => send({ type: "search_files", reqId, query }),

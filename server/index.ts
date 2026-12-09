@@ -107,6 +107,8 @@ import { WS_MAX_PAYLOAD_BYTES } from "./payload-limits.js";
 import { httpHostAllowed, isLoopbackHost } from "./host-guard.js";
 import { registerFileTransferRoutes } from "./file-transfer-routes.js";
 import { initAttachmentStore, findAttachment } from "./attachment-store.js";
+import { registerAttachmentUploadRoute } from "./attachment-upload-route.js";
+import { uploadLimitBytes } from "./payload-limits.js";
 import { isOfficeFile, OFFICE_MAX_FILE_BYTES, unzipFiles } from "./office-parse.js";
 import { startControlServer } from "./control-socket.js";
 import { scheduleUploadCleanup } from "./uploads.js";
@@ -1095,6 +1097,11 @@ app.use(["/api/file", "/api/attachment/:hash", "/api/preview"], (req, res, next)
 	res.setHeader("X-Content-Type-Options", "nosniff");
 	next();
 });
+
+// 粘贴 / 选择附件的那一刻就落库：草稿里只留 hash 引用（见 server/attachment-upload-route.ts）。
+registerAttachmentUploadRoute(app, (clientId) =>
+	uploadLimitBytes(sharedStateStore.getSettingsSnapshot(clientId), "chat"),
+);
 
 app.get("/api/attachment/:hash", async (req, res) => {
 	try {
@@ -4314,7 +4321,7 @@ wss.on("connection", (ws) => {
 					void cs.removeQueued(msg.kind, msg.text, msg.index, msg.id);
 					break;
 				case "draft_update":
-					cs.saveDraft?.(msg.sessionId, msg.text, msg.ts);
+					cs.saveDraft?.(msg.sessionId, msg.text, msg.ts, msg.attachments);
 					break;
 				case "abort":
 					void cs.abort();

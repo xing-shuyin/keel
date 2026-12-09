@@ -1,5 +1,6 @@
 import type { NativeCliInheritModel } from "./engine-catalog.js";
 import type { PromptAttachment, QueuedPromptAttachment } from "./protocol-attachments.js";
+import type { ComposerDraftValue } from "./composer-drafts.js";
 export type { PromptAttachment, QueuedImageRef, QueuedPromptAttachment, TextQuote } from "./protocol-attachments.js";
 import type { BgServer } from "./protocol-background.js";
 import type { ModelErrorReport } from "./model-error.js";
@@ -1025,7 +1026,8 @@ export interface UiState {
 	planMode?: boolean;
 	delegateMode?: boolean;
 	delegateConvId?: string | null;
-	draft?: { text: string; ts: number } | null;
+	/** 输入框草稿：文字与附件引用是同一条记录（`composer-drafts` 是唯一落盘口）。 */
+	draft?: ComposerDraftValue | null;
 	tools: string[];
 	version: number;
 	piConfigured: boolean;
@@ -1210,6 +1212,8 @@ export type ClientMessage =
 			sessionId: string;
 			text: string;
 			ts: number;
+			/** 未发送的附件：与 text 一起存、一起恢复（只允许引用，内联字节在服务端被丢弃）。 */
+			attachments?: QueuedPromptAttachment[];
 	  }
 	| {
 			type: "terminal_create";

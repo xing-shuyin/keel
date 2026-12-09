@@ -66,7 +66,8 @@ import { DshPermissionBar } from "./DshPermissionBar";
 import type { DshPermissionOption, UiAgentPreset } from "../types";
 import { useTemplates } from "./PromptTemplates";
 import { availableTemplateCommands, normalizeTemplateCommand } from "../template-commands";
-import { ComposerAttachmentChips } from "../features/composer/ComposerAttachmentChips";
+import { ComposerAttachmentChips, type ComposerAttachmentItem } from "../features/composer/ComposerAttachmentChips";
+import type { DraftAttachmentRef } from "../composer-draft";
 import { useComposerDraft } from "../features/composer/use-composer-draft";
 import { useComposerGhost } from "../features/composer/use-composer-ghost";
 import { ComposerTextArea } from "../features/composer/ComposerTextArea";
@@ -110,24 +111,10 @@ interface ChatInputProps {
 	} | null;
 	models: ModelInfo[];
 	modelsLoading: boolean;
-	attachments: {
-		path: string;
-		name: string;
-		mode?: "inline" | "reference" | "lines" | "page" | "conversation" | "quote" | "canvas" | "terminal";
-		quote?: import("../types").TextQuote;
-		terminalId?: string;
-		conversationId?: string;
-		sessionPath?: string;
-		isDir?: boolean;
-		lines?: { start: number; end: number };
-		imageData?: string;
-		mimeType?: string;
-		fileData?: string;
-		size?: number;
-		key?: string;
-	}[];
+	/** 待发附件：与 chips 渲染共用同一份形状（`ComposerAttachmentItem` 是唯一事实源）。 */
+	attachments: ComposerAttachmentItem[];
 	onRemoveAttachment: (path: string) => void;
-	onAnnotateImage?: (attachment: ChatInputProps["attachments"][number], dataUrl: string) => void | Promise<void>;
+	onAnnotateImage?: (attachment: ComposerAttachmentItem, dataUrl: string) => void | Promise<void>;
 	onAddImageFiles: (files: File[]) => void;
 	onAddLocalFiles: (files: File[]) => void;
 	onAddPathAttachment?: (a: {
@@ -164,7 +151,7 @@ interface ChatInputProps {
 	dshBlank?: boolean;
 	conversationId?: string;
 	planMode?: boolean;
-	sessionDraft?: { text: string; ts: number } | null;
+	sessionDraft?: { text: string; attachments?: DraftAttachmentRef[]; ts: number } | null;
 	sessionId?: string;
 	preserveDraftAcrossConversations?: boolean;
 	goal?: GoalStatus | null;
@@ -326,6 +313,7 @@ export const ChatInput = memo(function ChatInput({
 			sessionId,
 			conversationId,
 			sessionDraft,
+			attachments,
 			connected,
 			ready,
 			isTouch: IS_TOUCH,

@@ -40,7 +40,10 @@ import type {
 	PlanState,
 	PlanStep,
 	AgentEngineCapabilities,
+	QueuedPromptAttachment,
 } from "../protocol.js";
+import type { ComposerDraftValue } from "../../packages/keel/src/composer-drafts.js";
+import { normalizeDraftAttachments } from "../../packages/keel/src/composer-drafts.js";
 import { PlanStore } from "../../packages/keel/src/domains/goals/plan-store.js";
 import { FilesService } from "../files-service.js";
 import { uploadLimitBytes } from "../payload-limits.js";
@@ -512,7 +515,7 @@ export class UniversalSession implements DispatchSession {
 	private phoneCallSeq = 0;
 	private readonly askWaiter: AskUserWaiter;
 	private readonly questionCreatedAt = new Map<string, number>();
-	private readonly sessionDrafts = new Map<string, { text: string; ts: number }>();
+	private readonly sessionDrafts = new Map<string, ComposerDraftValue>();
 
 	private readonly engine: ToolBridgeEngineId;
 	private readonly planStore: PlanStore;
@@ -2823,11 +2826,12 @@ export class UniversalSession implements DispatchSession {
 		}
 	}
 
-	saveDraft(sessionId: string, text: string, ts: number): void {
-		if (!text) {
+	saveDraft(sessionId: string, text: string, ts: number, attachments?: QueuedPromptAttachment[]): void {
+		const refs = normalizeDraftAttachments(attachments);
+		if (!text && refs.length === 0) {
 			this.sessionDrafts.delete(sessionId);
 		} else {
-			this.sessionDrafts.set(sessionId, { text, ts: ts || Date.now() });
+			this.sessionDrafts.set(sessionId, { text, attachments: refs, ts: ts || Date.now() });
 		}
 	}
 

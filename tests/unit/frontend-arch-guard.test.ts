@@ -14,10 +14,10 @@ const FILE_LINE_RATCHET: Record<string, number> = {
 	// 本轮重构（后台任务通知卡 / 用量面板 / 安静模式折叠）后按实际行数重设基线，此后只许降。
 	"web/src/styles.css": 6764,
 	"web/src/components/SettingsModal.tsx": 661,
-	"web/src/App.tsx": 799,
+	"web/src/App.tsx": 794,
 	"web/src/components/LeftPanel.tsx": 495,
 	"web/src/use-chat.ts": 50,
-	"web/src/components/ChatInput.tsx": 1493,
+	"web/src/components/ChatInput.tsx": 1478,
 	"web/src/components/Message.tsx": 794,
 	"web/src/components/MessageList.tsx": 1125,
 	"web/src/components/RightPanel.tsx": 1120,

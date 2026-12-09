@@ -31,9 +31,11 @@ export function registerComposerTarget(target: ComposerTarget): () => void {
 type DraftSink = (text: string) => void;
 type AttachmentSink = (items: DraftAttachment[]) => void;
 type FocusSink = () => void;
+type AttachmentRestoreSink = (items: DraftAttachment[]) => void;
 
 let draftSink: DraftSink | null = null;
 let attachmentSink: AttachmentSink | null = null;
+let attachmentRestoreSink: AttachmentRestoreSink | null = null;
 let focusSink: FocusSink | null = null;
 let insertSink: ((text: string) => void) | null = null;
 let removeMentionSink: ((mention: string) => void) | null = null;
@@ -66,6 +68,21 @@ export function registerDraftSink(fn: DraftSink | null): void {
 
 export function registerAttachmentSink(fn: AttachmentSink | null): void {
 	attachmentSink = fn;
+}
+
+/**
+ * 草稿恢复口：把某个会话未发送的附件**整批替换**回输入框（空数组即清空）。
+ * 与 `registerAttachmentSink`（追加）分开：恢复是「这个会话此刻该有什么」的投影，
+ * 追加会把上一个会话的 chips 叠进来。
+ */
+export function registerAttachmentRestoreSink(fn: AttachmentRestoreSink | null): void {
+	attachmentRestoreSink = fn;
+}
+
+export function restoreComposerAttachments(items: DraftAttachment[]): boolean {
+	if (!attachmentRestoreSink) return false;
+	attachmentRestoreSink(items);
+	return true;
 }
 
 export function registerFocusSink(fn: FocusSink | null): void {
@@ -104,6 +121,7 @@ export function resetComposerSinks(): void {
 	activeTarget = null;
 	draftSink = null;
 	attachmentSink = null;
+	attachmentRestoreSink = null;
 	focusSink = null;
 	insertSink = null;
 	removeMentionSink = null;

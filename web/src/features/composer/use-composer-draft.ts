@@ -1,18 +1,29 @@
 import { useEffect, useRef, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from "react";
 import { appSend } from "../../app-globals";
-import { getLastSessionSwitchTime } from "../../composer-bridge";
-import { selectDraftToRestore, shouldPreserveDraftOnSwitch } from "../../composer-draft";
+import { getLastSessionSwitchTime, restoreComposerAttachments } from "../../composer-bridge";
+import {
+	fromDraftAttachments,
+	selectDraftToRestore,
+	shouldPreserveDraftOnSwitch,
+	toDraftAttachments,
+	type DraftAttachment,
+	type DraftAttachmentRef,
+	type DraftRecord,
+} from "../../composer-draft";
 
 const DRAFT_TEXT_CAP = 20000;
 const DRAFT_SAVE_DEBOUNCE_MS = 2000;
 
-function readLocalDraft(key: string): { text: string; ts: number } | null {
+function readLocalDraft(key: string): DraftRecord | null {
 	try {
 		const raw = localStorage.getItem(key);
 		if (!raw) return null;
-		const o = JSON.parse(raw) as { text?: unknown; ts?: unknown };
-		if (typeof o.text !== "string" || !o.text || typeof o.ts !== "number") return null;
-		return { text: o.text.slice(0, DRAFT_TEXT_CAP), ts: o.ts };
+		const o = JSON.parse(raw) as { text?: unknown; attachments?: unknown; ts?: unknown };
+		const text = typeof o.text === "string" ? o.text.slice(0, DRAFT_TEXT_CAP) : "";
+		const attachments = Array.isArray(o.attachments) ? (o.attachments as DraftAttachmentRef[]) : [];
+		if (typeof o.ts !== "number") return null;
+		if (!text.trim() && attachments.length === 0) return null;
+		return { text, attachments, ts: o.ts };
 	} catch {
 		return null;
 	}
@@ -21,7 +32,9 @@ function readLocalDraft(key: string): { text: string; ts: number } | null {
 export interface UseComposerDraftOptions {
 	sessionId?: string;
 	conversationId?: string | null;
-	sessionDraft?: { text: string; ts: number } | null;
+	sessionDraft?: { text: string; attachments?: DraftAttachmentRef[]; ts: number } | null;
+	/** 输入框当前附件：与文字同一条草稿（切会话 / 刷新一起恢复）。 */
+	attachments: DraftAttachment[];
 	connected: boolean;
 	ready: boolean;
 	isTouch: boolean;
@@ -36,10 +49,17 @@ export interface UseComposerDraftOptions {
 	onGroupTextEdit?: (value: string) => void;
 }
 
+/**
+ * 输入框草稿：文字与附件引用走同一条记录、同一个落盘口（localStorage 镜像 + 服务端草稿库）。
+ *
+ * 不变量：切会话 / 刷新 / 跨对话结转都以「一条草稿」为单位，附件不会单独被清空——
+ * 附件只在 restore 时整批替换，不存在「文字留下、图片消失」的半截状态。
+ */
 export function useComposerDraft({
 	sessionId,
 	conversationId,
 	sessionDraft,
+	attachments,
 	connected,
 	ready,
 	isTouch,
@@ -61,17 +81,34 @@ export function useComposerDraft({
 	const appliedDraftTsRef = useRef(0);
 	const draftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const draftScopeRef = useRef<string | null>(null);
-	const pendingCarryOverRef = useRef<{ text: string; userEditedAfterSwitch: boolean } | null>(null);
+	const pendingCarryOverRef = useRef<{
+		text: string;
+		attachments: DraftAttachmentRef[];
+		userEditedAfterSwitch: boolean;
+	} | null>(null);
 	const preserveAcrossRef = useRef(preserveDraftAcrossConversations);
 	preserveAcrossRef.current = preserveDraftAcrossConversations;
+	const attachmentsRef = useRef<DraftAttachment[]>(attachments);
+	attachmentsRef.current = attachments;
+	/** 上一次落盘时的附件引用（JSON）：附件单独变化（只贴图不打字）也要存草稿。 */
+	const persistedAttachmentsRef = useRef("[]");
 
-	const persistComposerDraft = (sid: string, localKey: string, text: string, ts: number) => {
+	const persistComposerDraft = (
+		sid: string,
+		localKey: string,
+		text: string,
+		ts: number,
+		items: DraftAttachmentRef[] = attachmentsRef.current,
+	) => {
 		const capped = text.slice(0, DRAFT_TEXT_CAP);
+		const refs = toDraftAttachments(items);
+		persistedAttachmentsRef.current = JSON.stringify(refs);
 		try {
-			if (capped.trim()) localStorage.setItem(localKey, JSON.stringify({ text: capped, ts }));
+			if (capped.trim() || refs.length > 0)
+				localStorage.setItem(localKey, JSON.stringify({ text: capped, attachments: refs, ts }));
 			else localStorage.removeItem(localKey);
 		} catch {}
-		if (!hasGroupDevices) appSend({ type: "draft_update", sessionId: sid, text: capped, ts });
+		if (!hasGroupDevices) appSend({ type: "draft_update", sessionId: sid, text: capped, ts, attachments: refs });
 	};
 
 	const flushComposerDraft = () => {
@@ -90,9 +127,13 @@ export function useComposerDraft({
 		lastEditTsRef.current = Date.now();
 		if (draftLocalKey) {
 			const capped = value.slice(0, DRAFT_TEXT_CAP);
+			const refs = toDraftAttachments(attachmentsRef.current);
 			try {
-				if (capped.trim())
-					localStorage.setItem(draftLocalKey, JSON.stringify({ text: capped, ts: lastEditTsRef.current }));
+				if (capped.trim() || refs.length > 0)
+					localStorage.setItem(
+						draftLocalKey,
+						JSON.stringify({ text: capped, attachments: refs, ts: lastEditTsRef.current }),
+					);
 				else localStorage.removeItem(draftLocalKey);
 			} catch {}
 		}
@@ -110,6 +151,42 @@ export function useComposerDraft({
 		}
 	};
 
+	/**
+	 * 附件单独变化（只贴图不打字 / 删掉最后一个附件）也要动草稿：附件和文字是同一条记录。
+	 * 删空时立即把落盘的那条清掉，否则「撤掉图片再切走」会在本地镜像里留一个幽灵附件。
+	 */
+	useEffect(() => {
+		if (!draftSessionKey || !draftLocalKey || !sessionId) return;
+		const refs = toDraftAttachments(attachments);
+		const json = JSON.stringify(refs);
+		if (json === persistedAttachmentsRef.current) return;
+		persistedAttachmentsRef.current = json;
+		const text = textMirrorRef.current.slice(0, DRAFT_TEXT_CAP);
+		if (!text.trim() && refs.length === 0) {
+			touchedRef.current = false;
+			lastEditTsRef.current = 0;
+			try {
+				localStorage.removeItem(draftLocalKey);
+			} catch {}
+			if (connected && !hasGroupDevices) persistComposerDraft(sessionId, draftLocalKey, "", Date.now());
+			return;
+		}
+		touchedRef.current = true;
+		lastEditTsRef.current = Date.now();
+		try {
+			localStorage.setItem(draftLocalKey, JSON.stringify({ text, attachments: refs, ts: lastEditTsRef.current }));
+		} catch {}
+		if (!connected || hasGroupDevices) return;
+		if (draftTimerRef.current) clearTimeout(draftTimerRef.current);
+		const scope = draftSessionKey;
+		draftTimerRef.current = setTimeout(() => {
+			draftTimerRef.current = null;
+			if (scope !== draftScopeRef.current) return;
+			persistComposerDraft(sessionId, draftLocalKey, textMirrorRef.current, lastEditTsRef.current);
+		}, DRAFT_SAVE_DEBOUNCE_MS);
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [attachments, draftSessionKey, draftLocalKey, sessionId, connected, hasGroupDevices]);
+
 	const clearDraftAfterConsume = () => {
 		if (draftLocalKey) {
 			try {
@@ -124,6 +201,7 @@ export function useComposerDraft({
 		appliedDraftTsRef.current = Date.now();
 		textMirrorRef.current = "";
 		lastEditTsRef.current = 0;
+		persistedAttachmentsRef.current = "[]";
 	};
 
 	useEffect(() => {
@@ -136,13 +214,14 @@ export function useComposerDraft({
 				draftTimerRef.current = null;
 			}
 			const curText = textMirrorRef.current;
-			if (touchedRef.current && curText.trim()) {
+			const curAttachments = toDraftAttachments(attachmentsRef.current);
+			if (touchedRef.current && (curText.trim() || curAttachments.length > 0)) {
 				if (scope && sid && localKey) {
 					persistComposerDraft(sid, localKey, curText, lastEditTsRef.current);
 				}
 				const switchTime = getLastSessionSwitchTime();
 				const userEditedAfterSwitch = scope === null || Boolean(switchTime > 0 && lastEditTsRef.current > switchTime);
-				pendingCarryOverRef.current = { text: curText, userEditedAfterSwitch };
+				pendingCarryOverRef.current = { text: curText, attachments: curAttachments, userEditedAfterSwitch };
 			} else {
 				pendingCarryOverRef.current = null;
 			}
@@ -155,16 +234,17 @@ export function useComposerDraft({
 		const carryInfo = pendingCarryOverRef.current;
 		pendingCarryOverRef.current = null;
 		const carryText = carryInfo?.text ?? null;
+		const carryAttachments = carryInfo?.attachments ?? [];
 		const userEditedAfterSwitch = carryInfo?.userEditedAfterSwitch ?? false;
 
 		const existingLocal = draftLocalKey ? readLocalDraft(draftLocalKey) : null;
 		const hasExistingDraft = Boolean(
-			(sessionDraft && sessionDraft.text?.trim() && sessionDraft.ts > 0) ||
-			(existingLocal && existingLocal.text?.trim()),
+			(sessionDraft && ((sessionDraft.text?.trim() ?? "") || (sessionDraft.attachments?.length ?? 0) > 0)) ||
+			(existingLocal && ((existingLocal.text?.trim() ?? "") || existingLocal.attachments.length > 0)),
 		);
 
 		const shouldPreserve = shouldPreserveDraftOnSwitch(
-			carryText,
+			{ text: carryText ?? undefined, attachments: carryAttachments },
 			userEditedAfterSwitch,
 			messagesLength,
 			hasExistingDraft,
@@ -177,8 +257,9 @@ export function useComposerDraft({
 			textMirrorRef.current = carryText;
 			lastEditTsRef.current = appliedDraftTsRef.current;
 			setText(carryText);
+			restoreComposerAttachments(fromDraftAttachments(carryAttachments));
 			if (!hasExistingDraft) {
-				persistComposerDraft(sessionId, draftLocalKey, carryText, lastEditTsRef.current);
+				persistComposerDraft(sessionId, draftLocalKey, carryText, lastEditTsRef.current, carryAttachments);
 			}
 		} else {
 			touchedRef.current = false;
@@ -186,9 +267,13 @@ export function useComposerDraft({
 			textMirrorRef.current = "";
 			lastEditTsRef.current = 0;
 			setText("");
+			// 切走的草稿已经单独存过了：这里清空的是「这个会话此刻的输入框」，不是它的草稿。
+			restoreComposerAttachments([]);
+			persistedAttachmentsRef.current = "[]";
 		}
 		clearMenu();
 		historyIndexRef.current = -1;
+		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [draftSessionKey]);
 
 	const prevSessionKeyRef = useRef<string | null>(null);
@@ -208,17 +293,25 @@ export function useComposerDraft({
 		if (!draftSessionKey || !draftLocalKey) return;
 		if (touchedRef.current) return;
 		if (textMirrorRef.current !== "") return;
+		if (attachmentsRef.current.length > 0) return;
 		const cappedServer =
-			sessionDraft && sessionDraft.text
-				? { text: sessionDraft.text.slice(0, DRAFT_TEXT_CAP), ts: sessionDraft.ts }
+			sessionDraft && (sessionDraft.text?.trim() || (sessionDraft.attachments?.length ?? 0) > 0)
+				? {
+						text: (sessionDraft.text ?? "").slice(0, DRAFT_TEXT_CAP),
+						attachments: sessionDraft.attachments ?? [],
+						ts: sessionDraft.ts,
+					}
 				: null;
 		const best = selectDraftToRestore(cappedServer, readLocalDraft(draftLocalKey), appliedDraftTsRef.current);
 		if (!best) return;
 		appliedDraftTsRef.current = best.ts;
 		textMirrorRef.current = best.text;
 		lastEditTsRef.current = best.ts;
+		persistedAttachmentsRef.current = JSON.stringify(best.attachments);
 		setText(best.text);
+		restoreComposerAttachments(fromDraftAttachments(best.attachments));
 		refreshMenus(best.text, null);
+		// eslint-disable-next-line react-hooks/exhaustive-deps
 	});
 
 	return {

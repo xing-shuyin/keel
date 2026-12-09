@@ -27,6 +27,8 @@ export interface PromptAttachment {
 	mimeType?: string;
 	name?: string;
 	size?: number;
+	/** 目录引用（输入框 chip 与草稿恢复按它渲染成文件夹；服务端解析路径时不需要）。 */
+	isDir?: boolean;
 }
 
 /** 队列只保存无内联字节的附件引用。 */

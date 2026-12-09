@@ -48,6 +48,8 @@ export class ApiError extends Error {
 export interface ApiRequestInit extends Omit<RequestInit, "body"> {
 	/** JSON 请求体：传了即 `POST`（`method` 可覆盖），并自动补 `Content-Type`。 */
 	body?: unknown;
+	/** 原样发送的请求体（裸字节 / Blob）：不做 JSON 序列化，`Content-Type` 由调用方在 `headers` 里给。 */
+	rawBody?: BodyInit;
 	/** 把失败回执映射成领域错误；不传则抛 `ApiError`。 */
 	errorFor?: (failure: ApiFailure) => Error;
 }
@@ -59,10 +61,13 @@ export function apiUrl(path: string): string {
 
 /** 发请求但不解读结果：给需要 `blob`/`text`/流或自定义失败处理的调用方。 */
 export function apiFetch(path: string, init: ApiRequestInit = {}): Promise<Response> {
-	const { body, errorFor: _errorFor, headers, ...rest } = init;
+	const { body, rawBody, errorFor: _errorFor, headers, ...rest } = init;
 	const options: RequestInit = { ...rest };
 	if (headers) options.headers = headers;
-	if (body !== undefined) {
+	if (rawBody !== undefined) {
+		options.method = rest.method ?? "POST";
+		options.body = rawBody;
+	} else if (body !== undefined) {
 		options.method = rest.method ?? "POST";
 		options.headers = { "Content-Type": "application/json", ...headers };
 		options.body = JSON.stringify(body);

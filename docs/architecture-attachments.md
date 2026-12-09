@@ -36,18 +36,26 @@
 
 附件在 `packages/keel/src/domains/turns/attachments.ts` 中一次性转换为当前用户轮次的 `PreparedUserTurn`。文件引用与视觉桥进入模型正文，图片进入同一个 `images` 数组，附件数组只保留无内联字节的结构化引用，供排队、撤回与重投使用。浏览器首次上传仍可携带 base64，`server/core-attachments-adapter.ts` 会立刻把每个图片和文件写入内容寻址附件库，之后队列快照只传播 `attachmentHash` 与 `attachmentUrl`。禁止把交互式附件另送 `sendCustomMessage(deliverAs: "nextTurn")`，否则插话和追问会跨轮缓冲。已发送消息从 `details.attachments` 投影附件 chip。
 
-### 待发附件的生命周期（跟会话走，不跟页面走）
+### 草稿 = 文字 + 附件引用：一条记录、一个落盘口（issue #1129）
 
-输入框里那排待发附件 chips（📎/🔗/💬/🖼/🌐）只活在 `App.tsx` 的 `attachments` state 里
-（不进服务端、不持久化），**发送成功即清空**。它与正文草稿（按 `sessionId` 存、切回旧会话会恢复）
-是同一个「本会话待发送内容」的两半，所以**会话身份一变就一起清空**：
+输入框里那排待发附件 chips（📎/🔗/💬/🖼/🌐）和正文草稿是**同一条草稿**：同一个 `sessionId` 键、
+同一个 `ts`、同一个落盘口。附带前提是「草稿只存引用」：
 
-- 判据是 `UiState.sessionId`（pi/DSH 双引擎都有；`conversationId` 重启即变，不能当会话身份），
-  纯函数在 `web/src/composer-draft.ts` 的 `advanceComposerSession`（单测：`tests/unit/composer-draft.test.ts`）。
-- 触发场景：新建对话、切换对话、手动过户、切项目（切 cwd）——新对话因此是干净开始。
-- 瞬时态（断线重连、快照里 `sessionId` 短暂为空）不动水位也不清，避免误清用户的待发附件。
-- 不做按会话保存：切走再切回来时正文草稿会恢复、附件不会（若要「切回旧对话连引用一起回来」，
-  得把 chips 也按 sessionId 存，属于设计升级）。
+- **进输入框即换引用**。粘贴图片 / 选择本地文件先 `POST /api/attachment`（裸字节，`server/attachment-upload-route.ts`）
+  落内容寻址附件库（`dataDir/attachments`），chip 上换到 `attachmentHash` + `attachmentUrl`；上传失败才保留内联
+  base64，并明说「仍可发送，但不会随草稿保存」（`attachmentDraftNotSaved`）。
+- **落盘**：`toDraftAttachments()`（`web/src/composer-draft.ts`）剥掉内联字节，只留
+  `{path, mode, lines, quote, terminalId, conversationId, sessionPath, attachmentHash, attachmentUrl, mimeType, size, isDir}`；
+  `useComposerDraft` 把文字与附件一起写 localStorage 镜像（`pi-web-ui:composer-draft:<sessionId>`）并 `draft_update`。
+  服务端 `packages/keel/src/composer-drafts.ts` 的 `composer_drafts` 表有 `attachments` 列（JSON），
+  `normalizeDraftAttachments` 会再剥一次内联字节、限条数（64）与体积（32KB）——base64 永远进不了草稿库。
+- **恢复**：切会话 / 刷新都由同一个 `selectDraftToRestore()` 挑「服务端 vs 本地镜像」里较新的那条，
+  一起 `setText()` + 整批放回附件。只有附件没有文字也是一条合法草稿（老实现会把它当空草稿删掉）。
+- **结转开关**：`preserveDraftAcrossConversations` 同时管文字和附件（文案已改口「输入框草稿」）；
+  关掉时每个会话恢复各自的草稿。切走时先按会话落盘，再清空当前输入框——不再有「无条件清空附件」这第二套逻辑
+  （`use-composer-session.ts` / `advanceComposerSession` 已删除，避免两处争谁清）。
+- **发送后**：`handleSent` 清空 chips，`clearDraftAfterConsume` 清空草稿；服务端在同一轮 `sessionDrafts.delete`。
+- 单测：`tests/unit/composer-draft.test.ts`（引用剥离 / 恢复选择）、`tests/unit/composer-drafts.test.ts`（库层 round-trip、重启后仍在）。
 
 ## 聊天文字引用
 
