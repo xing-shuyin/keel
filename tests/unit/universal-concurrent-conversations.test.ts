@@ -278,13 +278,13 @@ describe("UniversalSession concurrent conversations", () => {
 		session.removeQueued("steer", "steer-one", 0, firstSteerId);
 		expect(latestQueue()?.steering).toEqual(["steer-two"]);
 
-		// 工具结束并完成第一轮，幸存的 steer-two 带附件自动出队发送
+		// 工具结束并完成第一轮，幸存的 steer-two 带附件自动出队发送。
+		// 出队是收尾里的 `void this.prompt(...)`（不 await），所以只能等**可观测结果**：
+		// 固定 `setTimeout(10)` 在高负载 CI 下不够，是这条用例偶发失败的根因。
 		drv.sink().onToolEnd("tc-1", { output: "ok" });
 		drv.finish();
 		await firstTurn;
-		await new Promise((r) => setTimeout(r, 10));
-
-		expect(sendSpy).toHaveBeenCalledTimes(2);
+		await vi.waitFor(() => expect(sendSpy).toHaveBeenCalledTimes(2));
 		expect(sendSpy.mock.calls[1]?.[0]).toContain("steer-two");
 		expect(sendSpy.mock.calls[1]?.[1]).toEqual(expect.arrayContaining([expect.objectContaining({ name: "b.ts" })]));
 	});
@@ -299,10 +299,11 @@ describe("UniversalSession concurrent conversations", () => {
 		// pendingToolCalls === 0（纯流式吐字期），插队直接 abort 并发送新问题
 		const secondTurn = session.submitPrompt({ text: "interrupt now", clientId: "cli-u-int" });
 		await firstTurn;
-		await new Promise((r) => setTimeout(r, 10));
+		// abort 之后新的一轮要 await 技能扫描、附件落盘才发出：等可观测结果，
+		// 不能靠固定 `setTimeout(10)`（高负载 CI 下就是这条用例偶发失败的根因）。
+		await vi.waitFor(() => expect(sendSpy).toHaveBeenCalledTimes(2));
 
 		expect(drv.abort).toHaveBeenCalledTimes(1);
-		expect(sendSpy).toHaveBeenCalledTimes(2);
 		expect(sendSpy.mock.calls[1]?.[0]).toBe("interrupt now");
 		drv.finish();
 		await secondTurn;
