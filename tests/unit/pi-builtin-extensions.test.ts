@@ -68,7 +68,7 @@ describe("pi 内置扩展：真建会话", () => {
 			const session = opened.session as unknown as {
 				getAllTools?: () => Array<{ name: string }>;
 				getToolDefinition?: (name: string) => unknown;
-		};
+			};
 			const names = (session.getAllTools?.() ?? []).map((tool) => tool.name);
 			expect(names).toContain("codemode");
 			expect(names).toContain("tool_search");
