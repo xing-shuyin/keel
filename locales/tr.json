@@ -192,7 +192,7 @@
 		"settingsEnginePiTitle": "pi motoru (standart)",
 		"settingsEnginePiDesc": "Tam eklenti ekosistemi, uzantılar ve beceriler, geç yüklenen araçlar, onay kuralları, Hedef Modu 2.0 ve alt ajanlar",
 		"settingsEnginePiAcpTitle": "Pi ACP",
-		"settingsEnginePiAcpDesc": "Standalone pi ACP engine: runs the real pi CLI through the pi-acp adapter, independent of the built-in pi engine; MCP servers come from the same mcp.json and are connected by pi itself",
+		"settingsEnginePiAcpDesc": "Standalone engine: an in-app chat running on your native pi environment (same credentials, models and mcp.json), side by side with the built-in Pi; not a terminal CLI",
 		"settingsEngineDshTitle": "DSH motoru (DeepSeek Harness)",
 		"settingsEngineDshDesc": "Hafif kodlama döngüsü, hashline yama motoru, ajan hazır ayarları ve üç düzeyli izin kontrolü",
 		"settingsEngineClaudeTitle": "CLAUDE",

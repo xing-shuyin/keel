@@ -188,7 +188,7 @@
 	"settingsEnginePiTitle": "PI",
 	"settingsEnginePiDesc": "完整插件生态、扩展与技能、工具延迟加载、审批门禁、目标模式 2.0 与子代理",
 	"settingsEnginePiAcpTitle": "Pi ACP",
-	"settingsEnginePiAcpDesc": "独立 pi ACP 引擎：跑真的 pi CLI（经 pi-acp 适配器桥成 ACP），与内置 pi 引擎互不影响；MCP 读同一份 mcp.json，由 pi 自己连接",
+	"settingsEnginePiAcpDesc": "独立引擎：在界面对话里使用原生 pi 环境（同一份凭据 / 模型 / mcp.json），与内置 Pi 并列；不是终端 CLI 面板",
 	"settingsEngineDshTitle": "DSH",
 	"settingsEngineDshDesc": "DeepSeek Harness 编码智能体，通过 dsh acp 接入本机 DSH CLI 与模型配置",
 	"settingsEngineClaudeTitle": "CLAUDE",

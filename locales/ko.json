@@ -192,7 +192,7 @@
 		"settingsEnginePiTitle": "PI",
 		"settingsEnginePiDesc": "전체 플러그인 생태계, 확장 및 스킬, 도구 지연 로딩, 승인 규칙, 목표 모드 2.0 및 서브에이전트",
 		"settingsEnginePiAcpTitle": "Pi ACP",
-		"settingsEnginePiAcpDesc": "Standalone pi ACP engine: runs the real pi CLI through the pi-acp adapter, independent of the built-in pi engine; MCP servers come from the same mcp.json and are connected by pi itself",
+		"settingsEnginePiAcpDesc": "Standalone engine: an in-app chat running on your native pi environment (same credentials, models and mcp.json), side by side with the built-in Pi; not a terminal CLI",
 		"settingsEngineDshTitle": "DSH",
 		"settingsEngineDshDesc": "경량 코딩 루프, hashline 패치 엔진, 에이전트 프리셋 및 3단계 권한 제어, 유니버설 베이스 기반",
 		"settingsEngineClaudeTitle": "CLAUDE",

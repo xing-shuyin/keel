@@ -5,6 +5,15 @@
 > 两套引擎各有自己的服务实例、会话、工具面与运行态，**互不影响**。
 > 相关：[`architecture-plugins.md`](architecture-plugins.md#mcp-工具桥servermcp-bridgets)（MCP 工具桥）· [`architecture-runtime.md`](architecture-runtime.md)（运行态与投递）· [`env-vars.md`](env-vars.md)
 
+## 它是什么 / 不是什么
+
+- **是**：引擎切换里的 **Pi ACP**，和内置 **Pi** 并列的一个**界面对话引擎** —— 会话就是聊天界面里的普通对话
+  （消息流 / 思考流 / 工具卡 / 审批），和 Claude ACP 完全同一套界面与帧通道（`message_delta` / `snapshot`）。
+- **不是**：终端 / 原生 CLI 面板。它**不在**「原生 CLI」预设里（`ENGINE_CATALOG["pi-acp"].cliCommand = null`，
+  `server/native-cli-routes.ts` 只列 `cliCommand` 非空的引擎），也不碰终端 PTY。
+- 「原生 pi 环境」指的是**配置与环境**同源：同一份 `<agentDir>/auth.json` / `models.json` / `mcp.json`
+  （`PI_CODING_AGENT_DIR` 对齐宿主 agentDir），不是「让你在终端里敲 pi」。
+
 ## 运行链
 
 ```
@@ -47,6 +56,13 @@ Web UI ──ws──> UniversalAgentService(engine: "pi-acp")
 **已知边界**：宿主内部 MCP（`conversation` / `schedule` / `present_files` / `browser_*` 等）在这个引擎里不可用。
 `pi-acp` 不收 `mcpServers`，而把宿主端口写进用户仓库的 `.pi/mcp.json` 会污染工作区（且 token 是每会话一份），
 所以这一版**明确不做**：该引擎的能力面就是 pi CLI 自己的能力面。
+
+## 已知噪声：pi 的启动信息块
+
+`pi-acp` 在 `session/new` 后会把一段「启动信息」（pi 版本 / 技能列表 / 扩展）当作 `agent_message_chunk`
+发出去，而宿主是「第一条消息时开会话」，所以它会落在**第一轮的 assistant 正文前面**（不是我们的帧，也不是模型输出）。
+关掉的办法是 pi 自己的设置：`<agentDir>/settings.json` 里 `"quietStartup": true`（或项目 `.pi/settings.json`）。
+驱动不代写用户设置文件，所以默认保留。
 
 ## 能力位（由驱动声明，缺省都来自适配器广告）
 
