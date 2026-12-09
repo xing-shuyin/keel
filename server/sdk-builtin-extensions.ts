@@ -1,13 +1,7 @@
-/**
- * 扩展清单的「库存投影」：pi 内置扩展**清单本身**在 `packages/keel/src/adapters/sdk/pi-builtin-extensions.ts`
- * （会话建起来时加载的是同一份，不能另抄一张表）。这里只做投影差异：库存里的内置扩展一律
- * `hidden`（前端置灰、不可单独启停），并给出宿主接管、会话里永不加载的那几个名字。
- */
-import {
-	PI_HOST_OWNED_BUILTIN_EXTENSIONS,
-	piBuiltinExtensionFactories,
-	resolvePiExtensionsIndexPath,
-} from "../packages/keel/src/adapters/sdk/pi-builtin-extensions.js";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { createCodemodeExtension, createToolSearchExtension } from "@earendil-works/pi-coding-agent";
 
 export interface SdkExtensionFactoryEntry {
 	name: string;
@@ -17,14 +11,71 @@ export interface SdkExtensionFactoryEntry {
 	hidden?: boolean;
 }
 
+let cachedEntries: SdkExtensionFactoryEntry[] | null = null;
+
 export function resolveSdkExtensionsIndexPath(): string | null {
-	return resolvePiExtensionsIndexPath();
+	try {
+		const entry = fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"));
+		const candidate = join(dirname(entry), "extensions", "index.js");
+		if (existsSync(candidate)) return candidate;
+	} catch {}
+	return null;
 }
 
 export async function getSdkBuiltinExtensionFactories(): Promise<SdkExtensionFactoryEntry[]> {
-	const entries = await piBuiltinExtensionFactories();
-	return entries.map((entry) => ({ ...entry, hidden: true }));
+	if (cachedEntries) return cachedEntries;
+
+	const factories: SdkExtensionFactoryEntry[] = [];
+	const indexPath = resolveSdkExtensionsIndexPath();
+
+	if (indexPath) {
+		try {
+			const mod = (await import(pathToFileURL(indexPath).href)) as {
+				builtInExtensions?: Array<{
+					name: string;
+					factory: (pi: any) => void | Promise<void>;
+					builtin?: boolean;
+					replaceable?: boolean;
+				}>;
+			};
+
+			if (Array.isArray(mod.builtInExtensions)) {
+				for (const ext of mod.builtInExtensions) {
+					if (ext.name === "mcp") continue;
+
+					factories.push({
+						name: ext.name,
+						factory: ext.factory,
+						builtin: ext.builtin ?? true,
+						replaceable: ext.replaceable ?? false,
+						hidden: true,
+					});
+				}
+			}
+		} catch {}
+	}
+
+	if (factories.length === 0) {
+		factories.push(
+			{
+				name: "codemode",
+				hidden: true,
+				replaceable: true,
+				builtin: true,
+				factory: createCodemodeExtension(),
+			},
+			{
+				name: "tool-search",
+				hidden: true,
+				replaceable: true,
+				builtin: true,
+				factory: createToolSearchExtension(),
+			},
+		);
+	}
+
+	cachedEntries = factories;
+	return factories;
 }
 
-/** 宿主接管的 pi 内置扩展（`mcp`）：由 `server/mcp-bridge.ts` 负责连接，会话里不加载。 */
-export const SDK_DISABLED_BUILTIN_EXTENSIONS: string[] = [...PI_HOST_OWNED_BUILTIN_EXTENSIONS];
+export const SDK_DISABLED_BUILTIN_EXTENSIONS: string[] = ["mcp"];

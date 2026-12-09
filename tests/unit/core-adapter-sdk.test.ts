@@ -124,14 +124,7 @@ describe("openTurnSession：新建会话", () => {
 
 		expect(sdk.create).toHaveBeenCalledWith(resolve(cwd));
 		expect(sdk.open).not.toHaveBeenCalled();
-		expect(sdk.createAgentSessionServices).toHaveBeenCalledWith({
-			cwd: resolve(cwd),
-			agentDir: resolve(agentDir),
-			resourceLoaderOptions: {
-				extensionFactories: expect.any(Array),
-				disabledBuiltinExtensions: ["mcp"],
-			},
-		});
+		expect(sdk.createAgentSessionServices).toHaveBeenCalledWith({ cwd: resolve(cwd), agentDir: resolve(agentDir) });
 		const fromServicesArg = sdk.createAgentSessionFromServices.mock.calls[0][0] as {
 			services: unknown;
 			sessionManager: FakeManager;
