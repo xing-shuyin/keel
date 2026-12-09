@@ -9,6 +9,7 @@ import { hasUnconfirmedAnswer } from "../../question-answer-relay";
 import { sendClientMessage, isWsOpen } from "../../state/chat/actions/send";
 import { readLastCwd, writeLastCwd } from "../../state/chat/client-id";
 import { openChatSocket, WS_CLOSED, WS_CLOSING } from "../../state/chat/connection";
+import { NavigationOps } from "../../state/chat/navigation-ops/ops";
 import { readCachedProjects, writeCachedProjects } from "../../state/chat/project-removal";
 import { DEFAULT_GOAL, reducer } from "../../state/chat/reducer";
 import { normalizeSessionPathKey, readCachedSessions, sessionsStorageKey } from "../../state/chat/session-cache";
@@ -16,7 +17,6 @@ import type { Notice, TerminalMeta } from "../../state/chat/types";
 import { makeTerminalBridge, type TerminalOwnerKind, type TerminalWriter } from "../../terminal-bridge";
 import type { ClientMessage, UiPendingQuestion } from "../../types";
 import { currentUiLocale, UI_LOCALE_EVENT } from "../../ui-locale.js";
-import { transitionConfirmed } from "../../transition-confirm";
 import { recordUsageSample } from "../../usage-history";
 
 function readUiLocale(): string {
@@ -127,6 +127,20 @@ export function useChat() {
 	});
 	const wsRef = useRef<WebSocket | null>(null);
 	const bridgeRef = useRef(makeTerminalBridge());
+	/**
+	 * 导航 op 的唯一拥有者（建会话 / 切工作区 / 切会话的进度条与兜底）。
+	 * 决策权在它手里：要发什么、什么时候算完、超时怎么办——组件与 `send.ts` 只调 `start()`。
+	 */
+	const opsRef = useRef<NavigationOps | null>(null);
+	/**
+	 * 取导航 op 服务（懒建 + 自愈）：卸载会 `dispose` 整个 scope 树，而 StrictMode 的
+	 * 「挂载 → 卸载 → 再挂载」会让 effect 跑两遍——所以这里按「已收摊就重建」取，
+	 * 不做成一次性单例，否则第二次挂载后 `ops.start()` 会静默失效。
+	 */
+	const ensureOps = () => {
+		if (!opsRef.current || opsRef.current.scope.disposed) opsRef.current = new NavigationOps({ dispatch });
+		return opsRef.current;
+	};
 	const retryRef = useRef(0);
 	const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const aliveRef = useRef(true);
@@ -176,25 +190,13 @@ export function useChat() {
 	}, []);
 
 	useEffect(() => {
-		if (!chat.transition) return;
-		if (chat.transition.phase === "done" || chat.transition.phase === "error") {
-			const timer = setTimeout(() => dispatch({ type: "transition_clear" }), 180);
-			return () => clearTimeout(timer);
-		}
-		const cur = chat.state;
-		if (chat.ready && transitionConfirmed({ kind: chat.transition.kind, target: chat.transition.target, state: cur })) {
-			dispatch({ type: "transition_clear" });
-			return;
-		}
-		const iv = setInterval(() => {
-			if (Date.now() - (chat.transition?.startedAt ?? 0) > 20_000) {
-				dispatch({ type: "transition_clear" });
-				return;
-			}
-			dispatch({ type: "transition_tick" });
-		}, 160);
-		return () => clearInterval(iv);
-	}, [chat.transition, chat.state, chat.ready]);
+		// 进度条的收尾不再由这个 hook 判定：决策权在 `NavigationOps`（落地 / 服务端终态 / 断连 / 超时
+		// 全走同一个 `settle`）。这里只留「卸载即收摊」，保证页面离开时子 scope 一起回滚。
+		const instance = ensureOps();
+		return () => instance.dispose("unmounted");
+		// `ensureOps` 只读 ref，依赖故意留空。
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, []);
 
 	// 「已声明、还没确认」的目标工作目录：让「先切项目再新建对话」的意图跟着消息走（见 pending-workspace）。
 	const pendingCwdRef = useRef<PendingCwd>(null);
@@ -209,6 +211,7 @@ export function useChat() {
 				pendingNewChatPromoteRef,
 				answeredQuestionsRef,
 				questionSourceRef,
+				ops: ensureOps(),
 				dispatch,
 			},
 			msg,
@@ -250,6 +253,7 @@ export function useChat() {
 			serverRunIdRef,
 			chatApi,
 			dispatch,
+			ops: ensureOps(),
 			send,
 			requestState,
 			scheduleResync,

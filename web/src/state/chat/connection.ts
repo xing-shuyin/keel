@@ -58,6 +58,8 @@ export interface ConnectionDeps {
 	questionSourceRef: MutableRefObject<QuestionSource>;
 	serverRunIdRef: MutableRefObject<string | null>;
 	chatApi: MutableRefObject<{ chat: ChatState }>;
+	/** 导航 op 的唯一拥有者：帧在这里过一遍，收尾全由它判定。 */
+	ops: import("./navigation-ops/ops").NavigationOps;
 	dispatch: Dispatch<Action>;
 	send: (msg: ClientMessage, context?: AppSendContext) => boolean;
 	requestState: (ws: WebSocket | null) => void;
@@ -86,6 +88,7 @@ export function openChatSocket(deps: ConnectionDeps): void {
 		serverRunIdRef,
 		chatApi,
 		dispatch,
+		ops,
 		send,
 		requestState,
 		scheduleResync,
@@ -133,6 +136,10 @@ export function openChatSocket(deps: ConnectionDeps): void {
 		} catch {
 			return;
 		}
+		// 导航 op 的唯一判据入口：在哪一帧算「到位」、哪一帧是终态、失败 notice 怎么收，
+		// 全在 `navigation-ops`，这里只负责把帧递给它（以前这份判断散在本文件的 notice / transition_progress
+		// / new_chat_result 三处）。
+		ops.noteFrame(msg);
 		if (
 			"conversationId" in msg &&
 			typeof msg.conversationId === "string" &&
@@ -279,9 +286,6 @@ export function openChatSocket(deps: ConnectionDeps): void {
 			}
 			case "notice": {
 				const id = ++noticeId.current;
-				if (msg.level === "error" || msg.level === "warning") {
-					dispatch({ type: "transition_clear" });
-				}
 				dispatch({
 					type: "notice",
 					notice: { id, level: msg.level, text: msg.text, textEn: msg.textEn },
@@ -299,7 +303,7 @@ export function openChatSocket(deps: ConnectionDeps): void {
 					phase: msg.phase,
 					target: msg.target,
 				});
-				dispatch({ type: "transition_progress", msg });
+				// 进度/终态的表现层写入由 `ops.noteFrame(msg)` 决定（它已经在本轮开头跑过）。
 				break;
 			case "engines_status":
 				setAppGlobals({ engines: msg.engines });
@@ -944,7 +948,7 @@ export function openChatSocket(deps: ConnectionDeps): void {
 				break;
 			case "new_chat_result":
 				resolveNewChatResult(msg);
-				if (!msg.ok) dispatch({ type: "transition_clear" });
+				// 失败时清进度条归 `ops`（它把 ok:false 当终态帧之一）；这里只管 Promise 回执。
 				break;
 			case "plugin_catalog_sync_result":
 				resolveCatalogSyncResult(msg);
@@ -1052,6 +1056,8 @@ export function openChatSocket(deps: ConnectionDeps): void {
 		if (wsRef.current !== ws) return;
 		wsRef.current = null;
 		bridgeRef.current.clear();
+		// 连接没了 = 在飞 op 的父 scope 不再可信：当场收尾（以前靠 20 秒兜底，或干脆留着僵尸进度条）。
+		ops.noteConnection(false);
 		if (!aliveRef.current) return;
 		dispatch({ type: "status", status: "closed" });
 		const delay = Math.min(1000 * 2 ** retryRef.current, 10_000);

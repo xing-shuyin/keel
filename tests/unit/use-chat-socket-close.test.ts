@@ -16,6 +16,8 @@ function fixture(current: "same" | "newer" | "none", alive = true) {
 		bridgeRef: { current: { clear: vi.fn() } },
 		aliveRef: { current: alive },
 		dispatch: vi.fn(),
+		// 导航 op 的唯一拥有者：断连即收尾（以前靠 20 秒兜底，或留着僵尸进度条）。
+		ops: { noteConnection: vi.fn() },
 		retryRef: { current: 0 },
 		timerRef: { current: null },
 		setTimeout: vi.fn(() => 42),
@@ -44,6 +46,8 @@ describe("socket close ownership", () => {
 		expect(c.bridgeRef.current.clear).toHaveBeenCalledTimes(1);
 		expect(c.dispatch).toHaveBeenCalledWith({ type: "status", status: "closed" });
 		expect(c.setTimeout).toHaveBeenCalledTimes(1);
+		// 在飞 op 跟着连接一起收摊（断连不再靠超时兜底）。
+		expect(c.ops.noteConnection).toHaveBeenCalledWith(false);
 	});
 
 	it("a disposed socket does not touch shared state or reconnect", () => {

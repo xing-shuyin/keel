@@ -9,6 +9,7 @@
 - [手机系统通知与多设备](#手机系统通知与多设备)
 - [桌面通知定位对话](#桌面通知定位对话)
 - [侧栏历史会话加载](#侧栏历史会话加载)
+- [导航 op 的生命周期（进度条与兜底）](#导航-op-的生命周期进度条与兜底)
 - [导入其他引擎对话（#1053）](#导入其他引擎对话1053)
 - [项目（工作区）排序](#项目工作区排序)
 - [工作树入口](#工作树入口)
@@ -70,6 +71,19 @@ React + Capacitor 手机客户端、Hub 账号隔离推送与设备切换见 [`m
 会话 ID、sessionId 与文件路径关联到同一位置，保证活动/历史表示切换、重新打开或过户后保留顺序。子代理保持父子树（含工作树子代理），向子代理直接发送消息时整体提升所属父树。置顶顺序通过 `/api/conversation-order` 持久化到本地 `client-state.json`（`ClientStateStore.getConversationOrder` / `mergeConversationOrder`），页面内存与 `sessionStorage` 仅作辅助缓存；项目排位见「项目（工作区）排序」。
 
 **一份转录只允许一个持有者（issue #1040）**：`ConversationRegistry`（`packages/keel/src/kernel/conversation/registry.ts`★）的 `sessionFile → 对话 id` 索引是单槽映射，`add()` 遇到「同一份转录已由一条**活着**的对话（`acceptsTurns`）持有」时 fail-closed 抛错，不再静默摘掉旧对话的 `sessionFile` —— 那会留下「一行空壳 + 一行顶着默认标题的副本」，用户看到的就是一条对话裂成几条。要重开的路径先 `bySessionFile()` 复用：`switchSession` 的 `openTarget` 既查复用，又按转录路径记一份**在飞表**（查空 → 读 header 的 await 窗口里，第二个请求等第一个落定再复用）；连接期恢复最近会话同样先查。`bindSessionFile` 仍返回被顶掉的对话 id，`onSessionFile`（会话实体报回转录路径）据此发 warning，而不是无声无息。回归：`tests/unit/core-domain-sessions-open-inflight.test.ts`、`tests/unit/core-kernel-conversation.test.ts`。
+
+## 导航 op 的生命周期（进度条与兜底）
+
+**「新建对话 / 切工作区 / 切会话」是同一个东西：一个导航 op**，它的生命周期只有一个所有者：`web/src/state/chat/navigation-ops/`（`catalog.ts` 声明判据，`ops.ts` 跑状态机）。`web/src/state/chat/actions/send.ts` 只负责 `ops.start()`，`web/src/state/chat/connection.ts` 只在帧入口调 `ops.noteFrame()`——组件与 hook 都不再决定「算不算完成」。
+
+四条不变量由结构保证，不靠调用方记得写（原语见 `packages/keel/src/scope.ts`，语义借 cordis 的「注册即 effect，卸载自动回滚」）：
+
+1. **唯一终态**：落地 / 服务端 `done`·`error` / 失败 notice / 断连 / 超时 / 被新 op 顶掉，六条路都只走同一个 `settle()`；它幂等，清理动作（定时器、帧监听、动画 interval）只有一份实现（dispose op 的子 scope）。
+2. **必然终态**：deadline 是 scope 里的定时器（effect），到点一定收尾成 `timeout`。以前这是「20 秒静默清除」——同一个出口，只是 reason 不同；把 timeout 做成可重试的可见终态是下一步（UI）的事。
+3. **只认帧不认状态**：判据输入是服务端帧（`snapshot` / `conversations` / `new_chat_result` / `transition_progress`），不读 React 状态——不受渲染时序影响。`new_chat` 的确认信号是**活动对话换了身份**（发出前那条的 id 记在 baseline），不是 cwd：在自己项目里点「+」不换工作区，拿 cwd 去比 `sessionId`/`sessionFile`/`conversationId` 永远不成立，进度条就会停在 `transition_tick` 的 start 档上限 26% 等 20 秒（#1153）。
+4. **父死子亡**：op 挂在服务的 scope 上，连接关闭 → `noteConnection(false)` → 在飞 op 一律 `aborted`（以前会留僵尸进度条到超时）。
+
+表现层仍是 `ChatState.transition`（reducer 只收不判），所以组件与样式一行未改；这次收的是**决策权**。回归：`tests/unit/navigation-ops.test.ts`（16 条：scope 原语、六条收尾路径、必然终态、`transition_*` 只允许在 `navigation-ops/` 里 dispatch 的单源守卫）、`tests/unit/conversation-navigation.test.ts`、`tests/unit/use-chat-socket-close.test.ts`。
 
 ## 导入其他引擎对话（#1053）
 

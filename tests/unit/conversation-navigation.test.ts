@@ -51,8 +51,10 @@ describe("conversation navigation from group view", () => {
 		expect(leaveGroup).not.toHaveBeenCalled();
 	});
 
-	it("suppresses transition_start when target session matches currently active session (exact or substring)", () => {
+	it("suppresses ops.start when target session matches currently active session (exact or substring)", () => {
 		const dispatch = vi.fn();
+		const ops = { start: vi.fn() };
+		const baselineOf = vi.fn(() => ({ conversationId: "c1", sessionId: "s1" }));
 		const curState = {
 			sessionId: "0191a07a-32d0-7208-b133-cf7870ab850e",
 			sessionFile: "E:/pi-web-ui/.sessions/--E--pi-web-ui--/2026-04-18_0191a07a-32d0-7208-b133-cf7870ab850e.jsonl",
@@ -60,35 +62,40 @@ describe("conversation navigation from group view", () => {
 		};
 
 		const currentChat = { cachedStates: {} };
+		const run = (msg: Record<string, unknown>) => {
+			ops.start.mockClear();
+			runInNewContext(transitionLogic, { msg, curState, currentChat, dispatch, ops, baselineOf });
+		};
+
+		run({ type: "switch_session", sessionId: "0191a07a-32d0-7208-b133-cf7870ab850e" });
+		expect(ops.start).not.toHaveBeenCalled();
+
+		run({ type: "switch_session", sessionId: "1a07a-32d0-7208-b133-cf7870ab850e" });
+		expect(ops.start).not.toHaveBeenCalled();
+
+		run({ type: "switch_session", sessionId: "other-session-uuid" });
+		expect(ops.start).toHaveBeenCalledWith(expect.objectContaining({ kind: "session", target: "other-session-uuid" }));
+	});
+
+	it("new_chat 的 op 只带基线身份，不带 cwd 当目标（#1153）", () => {
+		const dispatch = vi.fn();
+		const ops = { start: vi.fn() };
+		const baselineOf = vi.fn(() => ({ conversationId: "c1", cwd: "/work/alpha" }));
+		const curState = { conversationId: "c1", cwd: "/work/alpha", messages: [{ id: "m1" }], isStreaming: false };
 
 		runInNewContext(transitionLogic, {
-			msg: { type: "switch_session", sessionId: "0191a07a-32d0-7208-b133-cf7870ab850e" },
+			msg: { type: "new_chat" },
 			curState,
-			currentChat,
+			currentChat: { cachedStates: {} },
 			dispatch,
+			ops,
+			baselineOf,
+			pendingNewChatPromoteRef: { current: null },
+			unmarkProjectRemoved: vi.fn(),
 		});
-		expect(dispatch).not.toHaveBeenCalled();
 
-		runInNewContext(transitionLogic, {
-			msg: { type: "switch_session", sessionId: "1a07a-32d0-7208-b133-cf7870ab850e" },
-			curState,
-			currentChat,
-			dispatch,
-		});
-		expect(dispatch).not.toHaveBeenCalled();
-
-		runInNewContext(transitionLogic, {
-			msg: { type: "switch_session", sessionId: "other-session-uuid" },
-			curState,
-			currentChat,
-			dispatch,
-		});
-		expect(dispatch).toHaveBeenCalledWith(
-			expect.objectContaining({
-				type: "transition_start",
-				kind: "session",
-				target: "other-session-uuid",
-			}),
+		expect(ops.start).toHaveBeenCalledWith(
+			expect.objectContaining({ kind: "new_chat", target: "", baseline: { conversationId: "c1", cwd: "/work/alpha" } }),
 		);
 	});
 });
