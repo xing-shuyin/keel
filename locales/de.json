@@ -1064,6 +1064,7 @@
 		"bridgedVisionDetail": "Bild wurde per Vision-Bridge transkribiert (das aktuelle Modell unterstützt keine Bilderkennung)",
 		"folderNotExpanded": "Ordner, Inhalt nicht aufgeklappt — der Agent durchsucht das Verzeichnis bei Bedarf",
 		"fileNotExpanded": "Große Datei ({size}), Inhalt nicht aufgeklappt — der Agent liest sie bei Bedarf",
+		"fileNotExpandedNoSize": "Content not expanded — the agent will read it as needed",
 		"role.user": "You",
 		"role.assistant": "pi",
 		"role.tool": "Tool",

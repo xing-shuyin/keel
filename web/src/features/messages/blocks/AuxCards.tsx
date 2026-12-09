@@ -19,6 +19,8 @@ import { HostIcon } from "../../../host-icon";
 import { useT } from "../../../i18n";
 import { openImageLightbox } from "../../../image-lightbox-bridge";
 import type { SkillBlock } from "../../../skill-block";
+import type { AttachmentCardDetails } from "../../../../../packages/keel/src/contracts/attachment-cards.js";
+import { attachmentCardView, openablePath } from "../../../attachment-card";
 import type { UiMessage } from "../../../types";
 import { useCopyFeedback } from "../../../use-copy-feedback";
 import { asText, formatTime } from "../message-helpers";
@@ -35,28 +37,14 @@ export function AttachmentCard({ message, forceOpen = false }: { message: UiMess
 	const [open, setOpen] = useState(false);
 	const { copied, copy } = useCopyFeedback({ duration: 1200 });
 	const shown = open || forceOpen;
-	const details = (message.details ?? {}) as {
-		name?: string;
-		path?: string;
-		mode?: "inline" | "reference" | "lines" | "image" | "bridged" | "page" | "conversation" | "canvas" | "terminal";
-		size?: number;
-		lines?: number;
-		startLine?: number;
-		endLine?: number;
-		type?: "folder";
-	};
-	const name = details.name ?? details.path ?? t("attachment");
-	const isFolder = details.type === "folder";
-	const isCanvas = details.mode === "canvas";
-	const isTerminal = details.mode === "terminal";
-	// 卡片内容的真值是 content：手里真有图就渲染图。`mode` 只说明「凭什么打开」——
+	const details = (message.details ?? {}) as AttachmentCardDetails;
+	// 卡片的真值是 content：手里真有图就渲染图。`mode` 只说明「凭什么打开」——
 	// 说 reference 也不能把已经带在 content 里的图藏掉（旧版 universal 引擎的历史卡片
 	// 就是 reference + 内嵌图，见 #1144）。`dataUrl` 缺失（过大被投影截断）才退回引用态。
 	const image = message.content.find((b) => b.type === "image") as { type: "image"; dataUrl?: string } | undefined;
-	const isReference = (details.mode === "reference" && !image?.dataUrl) || isCanvas || isTerminal;
-	const isBridged = details.mode === "bridged";
-	const isPage = details.mode === "page";
-	const isConversation = details.mode === "conversation";
+	const view = attachmentCardView(details, { hasImage: Boolean(image?.dataUrl) });
+	const name = details.name ?? details.path ?? t("attachment");
+	const filePath = openablePath(details);
 	const safePageHref = details.path && /^https?:\/\//i.test(details.path.trim()) ? details.path.trim() : null;
 
 	const text = message.content
@@ -64,56 +52,46 @@ export function AttachmentCard({ message, forceOpen = false }: { message: UiMess
 		.map((b) => b.text)
 		.join("\n");
 	const clean = stripFileWrapper(text);
-	const lines = clean.split("\n").length;
-	const canCopy = !isReference && !isPage && !isConversation && clean.length > 0;
+	const canCopy = view.expandable && clean.length > 0;
+	const badge =
+		view.badge.withSize && Number.isFinite(details.size)
+			? `${t(view.badge.key, view.badge.params)} · ${formatSize(details.size)}`
+			: t(view.badge.key, view.badge.params);
 
 	return (
-		<div
-			className={`attachcard ${isReference ? "reference" : ""}${isPage ? " page" : ""}${isConversation ? " conversation" : ""}`}
-		>
+		<div className={view.cardClass}>
 			<CollapsibleHead
 				open={shown}
 				headClassName="attachcard-head"
-				titleText={isCanvas || isTerminal ? name : shown ? t("collapseMsg") : t("expandMsg")}
+				titleText={view.expandable ? (shown ? t("collapseMsg") : t("expandMsg")) : name}
 				onToggle={() => setOpen((v) => (forceOpen ? true : !v))}
+				interactive={view.expandable}
 				toggle={
-					!isReference && !isPage && !isConversation ? (
+					view.expandable ? (
 						<span className="chead-toggle">{shown ? <FiChevronDown /> : <FiChevronRight />}</span>
 					) : null
 				}
-				icon={
-					<HostIcon
-						name={
-							isCanvas
-								? "share"
-								: isTerminal
-									? "desktop"
-									: isFolder
-										? "folder"
-										: isPage
-											? "browser"
-											: isConversation
-												? "message"
-												: "attachment"
-						}
-					/>
-				}
+				icon={<HostIcon name={view.icon} />}
 				iconClassName="attachcard-icon"
 				titleClassName="attachcard-name"
 				after={
 					<>
 						{details.path &&
-							(isPage && safePageHref ? (
-								<a className="attachcard-path attachcard-link" href={safePageHref} target="_blank" rel="noreferrer">
-									{details.path}
-								</a>
-							) : !isPage && !isConversation && !isFolder && !isCanvas && !isTerminal ? (
+							(view.path === "link" ? (
+								safePageHref ? (
+									<a className="attachcard-path attachcard-link" href={safePageHref} target="_blank" rel="noreferrer">
+										{details.path}
+									</a>
+								) : (
+									<span className="attachcard-path">{details.path}</span>
+								)
+							) : view.path === "preview" && filePath ? (
 								<span
 									className="attachcard-path attachcard-path-clickable"
 									title={t("fileOpenPreview")}
 									onClick={(e) => {
 										e.stopPropagation();
-										openFilePreview({ path: details.path!, name });
+										openFilePreview({ path: filePath, name });
 									}}
 								>
 									{details.path}
@@ -121,32 +99,7 @@ export function AttachmentCard({ message, forceOpen = false }: { message: UiMess
 							) : (
 								<span className="attachcard-path">{details.path}</span>
 							))}
-						<span
-							className={`attachcard-mode ${details.mode === "lines" ? "lines" : isReference ? "ref" : isPage ? "page" : isConversation ? "conversation" : isBridged ? "bridged" : "inline"}`}
-						>
-							{isCanvas
-								? t("canvasTab")
-								: isPage
-									? t("attachPageShort")
-									: isConversation
-										? t("attachConversationShort")
-										: isTerminal
-											? t("terminal")
-											: isReference
-												? isFolder
-													? t("folderRefShort")
-													: `${t("refOnlyShort")} · ${formatSize(details.size)}`
-												: isBridged
-													? t("bridgedVision")
-													: image
-														? t("image")
-														: details.mode === "lines"
-															? t("inlineLinesRange", {
-																	start: details.startLine ?? 1,
-																	end: details.endLine ?? details.lines ?? 1,
-																})
-															: t("inlineLines", { n: details.lines ?? lines })}
-						</span>
+						<span className={`attachcard-mode ${view.badgeClass}`}>{badge}</span>
 						{canCopy && (
 							<button
 								type="button"
@@ -166,7 +119,7 @@ export function AttachmentCard({ message, forceOpen = false }: { message: UiMess
 			>
 				{name}
 			</CollapsibleHead>
-			{!isReference &&
+			{view.expandable &&
 				shown &&
 				(() => {
 					const imgSrc = image?.dataUrl
@@ -174,7 +127,7 @@ export function AttachmentCard({ message, forceOpen = false }: { message: UiMess
 							? appResourceUrl(image.dataUrl)
 							: image.dataUrl
 						: undefined;
-					return isBridged ? (
+					return view.kind === "bridged" ? (
 						<>
 							<div className="attachcard-bridgenote">{t("bridgedVisionDetail")}</div>
 							{imgSrc && (
@@ -210,14 +163,20 @@ export function AttachmentCard({ message, forceOpen = false }: { message: UiMess
 						<pre className="attachcard-content">{clean}</pre>
 					);
 				})()}
-			{isReference && !isCanvas && !isTerminal && (
+			{view.refnote !== "none" && (
 				<div className="attachcard-refnote">
-					<span>{isFolder ? t("folderNotExpanded") : t("fileNotExpanded", { size: formatSize(details.size) })}</span>
-					{!isFolder && details.path && (
+					<span>
+						{view.refnote === "folder"
+							? t("folderNotExpanded")
+							: Number.isFinite(details.size)
+								? t("fileNotExpanded", { size: formatSize(details.size) })
+								: t("fileNotExpandedNoSize")}
+					</span>
+					{view.refnote === "file" && filePath && (
 						<button
 							type="button"
 							className="attachcard-ref-open"
-							onClick={() => openFilePreview({ path: details.path!, name })}
+							onClick={() => openFilePreview({ path: filePath, name })}
 						>
 							<FiEye /> {t("fileOpenPreview")}
 						</button>

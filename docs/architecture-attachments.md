@@ -34,6 +34,39 @@
 
 图片（`imageData`、指向图片的工作区路径）仍作为 image 内容发送（见下）；目录、网页引用、对话引用各有自己的卡片形态。
 
+### 附件卡（`customType: "file"` 的 `details`）
+
+历史里那张卡片是跨引擎的 **UI 契约**：pi 内核叶子 `server/attachments.ts#buildAttachmentMessages`
+与原生 CLI 引擎 `server/universal/universal-attachments.ts#createAttachmentUiMessages` 都写
+`details`，前端 `AttachmentCard`、`question-attachments.ts`（编辑重发）再读它。所以形状只有
+**一个产出点**：
+
+- `packages/keel/src/contracts/attachment-cards.ts#attachmentCardDetails()`——写者一律调用它，
+  读者只认 `AttachmentCardDetails`。两个引擎各写一套时，「某个引擎漏一个 mode」只会在线上被发现
+  （#1144 / #1147 / #1150 是同一族）。
+- `web/src/attachment-card.ts#attachmentCardView()`——`details` → 图标 / 徽标 / 路径形态 /
+  有没有正文 / refnote 的唯一判据。新增一个 mode = 表里加一行，不再往 `AttachmentCard` 里补
+  `!isX && !isY`。
+
+| kind                       | 徽标                   | 卡头路径                      | 正文（可展开）      | refnote              |
+| -------------------------- | ---------------------- | ----------------------------- | ------------------- | -------------------- |
+| `file` / `upload`          | 仅引用（有 size 才带） | 文件预览                      | 无                  | 「未展开内容」+ 预览 |
+| `lines` / `inline`（遗留） | 行范围 / 行数          | 文件预览                      | 有                  | 无                   |
+| `folder`                   | 文件夹 · 仅引用        | 文本                          | 无                  | 「文件夹，未展开」   |
+| `image` / `bridged`        | 图片 / 已转写          | 有真实路径才可预览            | 有（图 / 转写文字） | 无                   |
+| `page`                     | 网页                   | 外链（非 http 退化为文本）    | 无                  | 无                   |
+| `conversation`             | 对话                   | 文本（对话 id / sessionPath） | 无                  | 无                   |
+| `canvas`                   | 画布协同               | 文本（graph id）              | 无                  | 无                   |
+| `terminal`                 | 终端                   | 无                            | 无                  | 无                   |
+
+两条硬约束：
+
+- **`path` 不都是文件路径**：`canvas` 放 graph id、`conversation` 放对话 id、`page` 放 URL。
+  任何「按文件打开」的入口只能走 `openablePath(details)`，否则会拿 graph id 去开预览（#1150）。
+- **没有正文的卡头不是披露控件**：`CollapsibleHead` 的 `interactive={false}` 时不挂
+  `role="button"` / `aria-expanded`，也不接点击；卡头 tooltip 不再写「展开/收起」。
+  引用类卡片的 `content` 是模型侧提示词片段，不能展开给用户看（对话/画布卡曾经能点开看到伪 XML）。
+
 附件在 `packages/keel/src/domains/turns/attachments.ts` 中一次性转换为当前用户轮次的 `PreparedUserTurn`。文件引用与视觉桥进入模型正文，图片进入同一个 `images` 数组，附件数组只保留无内联字节的结构化引用，供排队、撤回与重投使用。浏览器首次上传仍可携带 base64，`server/core-attachments-adapter.ts` 会立刻把每个图片和文件写入内容寻址附件库，之后队列快照只传播 `attachmentHash` 与 `attachmentUrl`。禁止把交互式附件另送 `sendCustomMessage(deliverAs: "nextTurn")`，否则插话和追问会跨轮缓冲。已发送消息从 `details.attachments` 投影附件 chip。
 
 ### 待发附件的生命周期（跟会话走，不跟页面走）

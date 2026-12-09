@@ -1064,6 +1064,7 @@
 		"bridgedVisionDetail": "画像はビジュアルブリッジで書き起こし済みです（現在のmodelは画像認識に対応していません）",
 		"folderNotExpanded": "フォルダーのため内容は展開していません —— エージェントが必要に応じてディレクトリを参照します",
 		"fileNotExpanded": "ファイルが大きいため（{size}）、内容は展開していません —— エージェントが必要に応じて読み取ります",
+		"fileNotExpandedNoSize": "Content not expanded — the agent will read it as needed",
 		"role.user": "You",
 		"role.assistant": "pi",
 		"role.tool": "Tool",

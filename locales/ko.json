@@ -1064,6 +1064,7 @@
 		"bridgedVisionDetail": "이미지가 비전 브리지로 변환되었어요(현재 model은 이미지 인식을 지원하지 않아요).",
 		"folderNotExpanded": "폴더이며 내용을 펼치지 않았어요 —— 에이전트가 필요에 따라 디렉터리를 살펴봐요.",
 		"fileNotExpanded": "파일이 커서({size}) 내용을 펼치지 않았어요 —— 에이전트가 필요에 따라 읽어봐요.",
+		"fileNotExpandedNoSize": "Content not expanded — the agent will read it as needed",
 		"role.user": "You",
 		"role.assistant": "pi",
 		"role.tool": "Tool",

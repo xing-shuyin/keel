@@ -1064,6 +1064,7 @@
 		"bridgedVisionDetail": "Resim görü köprüsü tarafından metne çevrildi (geçerli model resim tanıyamıyor)",
 		"folderNotExpanded": "Klasör — içeriği açılmadı, ajan gerektiğinde dizine göz atacak",
 		"fileNotExpanded": "Dosya büyük ({size}) — içeriği açılmadı, ajan gerektiğinde okuyacak",
+		"fileNotExpandedNoSize": "Content not expanded — the agent will read it as needed",
 		"role.user": "Sen",
 		"role.assistant": "pi",
 		"role.tool": "Araç",

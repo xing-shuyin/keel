@@ -128,6 +128,11 @@ export function formatOptimisticQueuedPrompt(text: string, attachments?: readonl
 			textAsides.push(`<conversation-ref title="${escapeXmlAttr(title)}"></conversation-ref>`);
 			continue;
 		}
+		if (att.mode === "terminal") {
+			// 终端引用按 tab 现场解析，预览里只需要一个可读的占位。
+			textAsides.push(`<terminal-ref title="${escapeXmlAttr(att.name || att.terminalId || "terminal")}" />`);
+			continue;
+		}
 		if (att.path) {
 			const linesAttr = att.lines ? ` lines="${att.lines.start}-${att.lines.end}"` : "";
 			textAsides.push(`<file path="${escapeXmlAttr(att.path)}"${linesAttr} />`);

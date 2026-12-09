@@ -20,6 +20,7 @@ export interface SendableAttachment {
 	key?: string;
 	conversationId?: string;
 	sessionPath?: string;
+	terminalId?: string;
 }
 
 export interface SendBlock {
@@ -46,7 +47,10 @@ export function hasSendableContent(text: string, attachments: readonly SendableA
  */
 export function attachmentKey(a: SendableAttachment): string {
 	if (a.key) return a.key;
-	return a.mode === "conversation" ? `conv|${a.conversationId ?? ""}|${a.sessionPath ?? ""}` : a.path;
+	if (a.mode === "conversation") return `conv|${a.conversationId ?? ""}|${a.sessionPath ?? ""}`;
+	// 终端引用没有 path：按 tab id 认，否则两条终端引用会撞成同一个键（和对话引用同一个坑）。
+	if (a.mode === "terminal" && a.terminalId) return `terminal|${a.terminalId}`;
+	return a.path;
 }
 
 /** 返回阻塞原因；`null` = 可以发。 */

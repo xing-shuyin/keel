@@ -34,6 +34,7 @@ import {
 	asText,
 	asThinking,
 	asToolCall,
+	editAttIcon,
 	editAttKind,
 	editAttLabel,
 	formatTime,
@@ -94,11 +95,6 @@ interface MessageProps {
 	uiToolCardFooter?: UiSlotEntry[];
 	onUiAction?: (item: UiSlotEntry, value?: string) => void;
 	readOnly?: boolean;
-}
-
-/** 编辑态附件图标：路径类按引用方式区分（浏览器页 / 链接引用 / 普通附件），文本类一律文件图标。 */
-function editAttIconName(kind: string, mode?: string): string {
-	return kind === "path" ? (mode === "page" ? "browser" : mode === "reference" ? "link" : "attachment") : "file";
 }
 
 export const Message = memo(function Message({
@@ -432,7 +428,7 @@ export const Message = memo(function Message({
 											) : (
 												<span className="msg-editor-file">
 													<span className="msg-editor-file-icon">
-														<HostIcon name={editAttIconName(kind, att.mode)} />
+														<HostIcon name={editAttIcon(att)} />
 													</span>
 													<span className="msg-editor-file-name">{att.name ?? att.path?.split("/").pop()}</span>
 												</span>

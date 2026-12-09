@@ -1064,6 +1064,7 @@
 		"bridgedVisionDetail": "Imagem transcrita pela ponte de visão (o modelo atual não suporta imagens)",
 		"folderNotExpanded": "Pasta sem conteúdo expandido — o agente navegará pelo diretório conforme necessário",
 		"fileNotExpanded": "Arquivo grande ({size}) sem conteúdo expandido — o agente lerá conforme necessário",
+		"fileNotExpandedNoSize": "Content not expanded — the agent will read it as needed",
 		"role.user": "Você",
 		"role.assistant": "pi",
 		"role.tool": "Ferramenta",

@@ -1064,6 +1064,7 @@
 		"bridgedVisionDetail": "圖片已由視覺橋轉寫（當前模型不支持識圖）",
 		"folderNotExpanded": "文件夾，未展開內容 —— 智能體會按需瀏覽目錄",
 		"fileNotExpanded": "文件較大（{size}），未展開內容 —— 智能體會按需讀取",
+		"fileNotExpandedNoSize": "檔案未展开内容 —— 智能体会按需读取",
 		"role.user": "你",
 		"role.assistant": "pi",
 		"role.tool": "工具",

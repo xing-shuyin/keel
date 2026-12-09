@@ -1064,6 +1064,7 @@
 		"bridgedVisionDetail": "Immagine trascritta dal vision bridge (il modello corrente non può vedere le immagini)",
 		"folderNotExpanded": "Cartella — contenuto non espanso, l'agente la esplorerà se necessario",
 		"fileNotExpanded": "File grande ({size}) — contenuto non espanso, l'agente lo leggerà se necessario",
+		"fileNotExpandedNoSize": "Content not expanded — the agent will read it as needed",
 		"role.user": "You",
 		"role.assistant": "pi",
 		"role.tool": "Tool",

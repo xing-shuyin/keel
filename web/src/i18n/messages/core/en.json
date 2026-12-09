@@ -1060,6 +1060,7 @@
 	"bridgedVisionDetail": "Image transcribed by the vision bridge (current model can't see images)",
 	"folderNotExpanded": "Folder — content not expanded, the agent will browse it as needed",
 	"fileNotExpanded": "Large file ({size}) — content not expanded, the agent will read it as needed",
+	"fileNotExpandedNoSize": "Content not expanded — the agent will read it as needed",
 	"role.user": "You",
 	"role.assistant": "pi",
 	"role.tool": "Tool",

@@ -1,4 +1,6 @@
 import { readTextQuote } from "../../server/text-quote.js";
+import type { AttachmentCardDetails } from "../../packages/keel/src/contracts/attachment-cards.js";
+import { attachmentKind } from "./attachment-card";
 
 export interface EditPromptAttachment {
 	path: string;
@@ -56,62 +58,50 @@ function pushImageAttachments(
 	return hasImage;
 }
 
+/**
+ * 卡片 → 可重发的附件。
+ *
+ * 分类只走 `attachmentKind()`：同一条判据也决定卡片长什么样，所以「能显示的卡」
+ * 和「能恢复成附件的卡」不会再各写一套 mode 判断（terminal 曾经就是这样丢失的）。
+ */
 function parseFileCardAttachment(msg: { content: readonly unknown[]; details?: unknown }): EditPromptAttachment | null {
-	const details = (msg.details ?? {}) as {
-		quote?: import("../../server/protocol.js").TextQuote;
-		mode?: string;
-		name?: string;
-		size?: number;
-		path?: string;
-		startLine?: number;
-		endLine?: number;
-		upload?: boolean;
-	};
-	if (details.mode === "quote") {
+	const details = (msg.details ?? {}) as AttachmentCardDetails;
+	const kind = attachmentKind(details);
+	if (kind === "quote") {
 		const quote = readTextQuote(details.quote);
-		if (quote) return { path: "", mode: "quote", quote };
-		return null;
+		return quote ? { path: "", mode: "quote", quote } : null;
 	}
 	const imgAtts: EditPromptAttachment[] = [];
 	if (pushImageAttachments(imgAtts, msg.content, details.name)) return imgAtts[0] ?? null;
-	if (details.upload && details.path) {
+	if (kind === "upload") {
+		const uploadPath = details.path?.trim();
+		if (!uploadPath) return null;
+		return { path: "", uploadPath, name: details.name ?? uploadPath, size: details.size };
+	}
+	if ((kind === "page" || kind === "canvas") && details.path) {
+		return { path: details.path, mode: kind, name: details.name ?? details.path };
+	}
+	if (kind === "conversation") {
+		const conversationId = details.conversationId?.trim() || undefined;
+		const sessionPath = details.sessionPath?.trim() || undefined;
+		if (!conversationId && !sessionPath) return null;
 		return {
 			path: "",
-			uploadPath: details.path,
-			name: details.name ?? details.path,
-			size: details.size,
+			mode: "conversation",
+			name: details.name ?? conversationId ?? sessionPath,
+			...(conversationId ? { conversationId } : {}),
+			...(sessionPath ? { sessionPath } : {}),
 		};
 	}
-	if ((details.mode === "page" || details.mode === "canvas") && details.path) {
-		return { path: details.path, mode: details.mode, name: details.name ?? details.path };
-	}
-	if (details.mode === "conversation") {
-		const d = details as { conversationId?: unknown; sessionPath?: unknown };
-		const conversationId = typeof d.conversationId === "string" && d.conversationId ? d.conversationId : undefined;
-		const sessionPath = typeof d.sessionPath === "string" && d.sessionPath ? d.sessionPath : undefined;
-		if (conversationId || sessionPath) {
-			return {
-				path: "",
-				mode: "conversation",
-				name: details.name ?? conversationId ?? sessionPath,
-				...(conversationId ? { conversationId } : {}),
-				...(sessionPath ? { sessionPath } : {}),
-			};
-		}
-		return null;
-	}
-	if (details.mode === "terminal") {
-		const d = details as { terminalId?: unknown };
-		const terminalId = typeof d.terminalId === "string" ? d.terminalId.trim() : "";
-		if (terminalId) {
-			return { path: "", mode: "terminal", name: details.name ?? terminalId, terminalId };
-		}
-		return null;
+	if (kind === "terminal") {
+		const terminalId = details.terminalId?.trim();
+		if (!terminalId) return null;
+		return { path: "", mode: "terminal", name: details.name ?? terminalId, terminalId };
 	}
 	if (details.path && details.mode) {
 		const mode = details.mode === "lines" ? "lines" : "reference";
 		const att: EditPromptAttachment = { path: details.path, mode };
-		if (details.mode === "lines" && typeof details.startLine === "number" && typeof details.endLine === "number") {
+		if (mode === "lines" && typeof details.startLine === "number" && typeof details.endLine === "number") {
 			att.lines = { start: details.startLine, end: details.endLine };
 		}
 		return att;

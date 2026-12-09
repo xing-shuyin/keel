@@ -1,5 +1,6 @@
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import type { PromptAttachment, ServerMessage, TerminalInfo } from "./protocol.js";
+import { attachmentCardDetails } from "../packages/keel/src/contracts/attachment-cards.js";
 import {
 	uploadLimitBytes,
 	isUploadDataTooLong,
@@ -131,15 +132,14 @@ export async function buildAttachmentMessages(
 					},
 				],
 				display: true,
-				details: {
+				details: attachmentCardDetails({
+					kind: "upload",
 					name,
 					path: wirePath,
-					mode: "reference",
 					size: buf.length,
-					upload: true,
 					...(attachmentHash ? { attachmentHash } : {}),
 					...(attachmentUrl ? { attachmentUrl } : {}),
-				},
+				}),
 			},
 		});
 	};
@@ -337,7 +337,7 @@ export async function buildAttachmentMessages(
 					customType: "file",
 					content: [{ type: "text", text: formatTextQuote(quote) }],
 					display: true,
-					details: { mode: "quote", quote },
+					details: attachmentCardDetails({ kind: "quote", quote }),
 				},
 			});
 			continue;
@@ -371,7 +371,12 @@ export async function buildAttachmentMessages(
 						},
 					],
 					display: true,
-					details: { name: title, path: id ?? sp, mode: "conversation", conversationId: id, sessionPath: sp },
+					details: attachmentCardDetails({
+						kind: "conversation",
+						name: title,
+						...(id ? { conversationId: id } : {}),
+						...(sp ? { sessionPath: sp } : {}),
+					}),
 				},
 			});
 			continue;
@@ -393,7 +398,7 @@ The user referenced this canvas. First use canvas(action="get", graphId="${attr(
 							},
 						],
 						display: true,
-						details: { mode: "canvas", path: graphId, name: title, title },
+						details: attachmentCardDetails({ kind: "canvas", graphId, title }),
 					},
 				});
 			} catch {
@@ -436,7 +441,7 @@ The user referenced this terminal tab — a live PTY, not a transcript. Do not g
 						},
 					],
 					display: true,
-					details: { mode: "terminal", path: "", name: info.title, terminalId: info.id },
+					details: attachmentCardDetails({ kind: "terminal", terminalId: info.id, title: info.title }),
 				},
 			});
 			continue;
@@ -458,7 +463,7 @@ The user referenced this terminal tab — a live PTY, not a transcript. Do not g
 						},
 					],
 					display: true,
-					details: { name: pageTitle, path: url, mode: "page" },
+					details: attachmentCardDetails({ kind: "page", url, title: pageTitle }),
 				},
 			});
 			continue;
@@ -515,14 +520,13 @@ The user referenced this terminal tab — a live PTY, not a transcript. Do not g
 								},
 							],
 							display: true,
-							details: {
+							details: attachmentCardDetails({
+								kind: "bridged",
 								name: att.name ?? "image.png",
-								path: undefined,
-								mode: "bridged",
 								size: bytes,
-								attachmentHash: att.attachmentHash,
-								attachmentUrl: att.attachmentUrl,
-							},
+								...(att.attachmentHash ? { attachmentHash: att.attachmentHash } : {}),
+								...(att.attachmentUrl ? { attachmentUrl: att.attachmentUrl } : {}),
+							}),
 						},
 					});
 					continue;
@@ -539,14 +543,13 @@ The user referenced this terminal tab — a live PTY, not a transcript. Do not g
 							},
 						],
 						display: true,
-						details: {
+						details: attachmentCardDetails({
+							kind: "image",
 							name: att.name ?? "image.png",
-							path: undefined,
-							mode: "image",
 							size: bytes,
-							attachmentHash: att.attachmentHash,
-							attachmentUrl: att.attachmentUrl,
-						},
+							...(att.attachmentHash ? { attachmentHash: att.attachmentHash } : {}),
+							...(att.attachmentUrl ? { attachmentUrl: att.attachmentUrl } : {}),
+						}),
 					},
 				});
 				continue;
@@ -626,14 +629,13 @@ The user referenced this terminal tab — a live PTY, not a transcript. Do not g
 							},
 						],
 						display: true,
-						details: {
+						details: attachmentCardDetails({
+							kind: "bridged",
 							name: att.name ?? "image.png",
-							path: undefined,
-							mode: "bridged",
 							size: bytes,
 							attachmentUrl,
 							attachmentHash,
-						},
+						}),
 					},
 				});
 				continue;
@@ -650,14 +652,13 @@ The user referenced this terminal tab — a live PTY, not a transcript. Do not g
 						},
 					],
 					display: true,
-					details: {
+					details: attachmentCardDetails({
+						kind: "image",
 						name: att.name ?? "image.png",
-						path: undefined,
-						mode: "image",
 						size: bytes,
 						attachmentUrl,
 						attachmentHash,
-					},
+					}),
 				},
 			});
 			continue;
@@ -806,12 +807,7 @@ The user referenced this terminal tab — a live PTY, not a transcript. Do not g
 					customType: "file",
 					content: [{ type: "text", text: `<folder path="${rel}" />` }],
 					display: true,
-					details: {
-						name,
-						path: rel,
-						mode: "reference",
-						type: "folder",
-					},
+					details: attachmentCardDetails({ kind: "folder", name, path: rel }),
 				},
 			});
 			continue;
@@ -854,12 +850,12 @@ ${transcript}
 								: []),
 						],
 						display: true,
-						details: {
+						details: attachmentCardDetails({
+							kind: "bridged",
 							name,
 							path: rel,
-							mode: "bridged",
 							size: stat.size,
-						},
+						}),
 					},
 				});
 				continue;
@@ -876,7 +872,7 @@ ${transcript}
 							},
 						],
 						display: true,
-						details: { name, path: rel, mode: "image", size: stat.size },
+						details: attachmentCardDetails({ kind: "image", name, path: rel, size: stat.size }),
 					},
 				});
 				continue;
@@ -921,7 +917,7 @@ ${transcript}
 					},
 				],
 				display: true,
-				details: { name, path: rel, mode: "reference", size: stat.size },
+				details: attachmentCardDetails({ kind: "file", name, path: rel, size: stat.size }),
 			},
 		});
 		if (att.mode === "lines") {
@@ -946,15 +942,13 @@ ${transcript}
 						},
 					],
 					display: true,
-					details: {
+					details: attachmentCardDetails({
+						kind: "file",
 						name,
 						path: rel,
-						mode: "lines",
 						size: stat.size,
-						lines: range.end - range.start + 1,
-						startLine: range.start,
-						endLine: range.end,
-					},
+						lines: range,
+					}),
 				},
 			});
 			continue;

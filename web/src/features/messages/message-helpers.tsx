@@ -16,6 +16,7 @@ import {
 	FiX,
 	FiZap,
 } from "react-icons/fi";
+import { attachmentIcon, attachmentKindOfAttachment, attachmentLabel } from "../../attachment-card";
 import type { Translate } from "../../i18n";
 import type { EditPromptAttachment } from "../../question-attachments";
 import type {
@@ -194,20 +195,15 @@ export function editAttKind(att: PromptAttachment): EditAttKind {
 
 export function editAttLabel(att: PromptAttachment, t: Translate): string {
 	if (att.mode === "quote" && att.quote) return att.quote.text;
-	if (att.imageData || (att as EditPromptAttachment).imageUrl) return t("attachImage", { name: att.name ?? "image" });
-	if (att.uploadPath) return t("attachFile", { name: att.name ?? att.uploadPath });
-	if (att.fileData) return t("attachFile", { name: att.name ?? "file" });
-	const base = att.path.split("/").pop() ?? att.path;
-	if (att.mode === "lines" && att.lines)
-		return t("attachLines", {
-			path: base,
-			start: att.lines.start,
-			end: att.lines.end,
-		});
-	if (att.mode === "page") return t("attachPage", { name: att.name ?? att.path });
-	if (att.mode === "conversation") return t("attachConversation", { name: att.name ?? att.path });
-	if (att.mode === "reference") return t("refOnly", { path: base });
-	return t("attachContent", { path: base });
+	const uploadPath = (att as EditPromptAttachment).uploadPath;
+	const kind = attachmentKindOfAttachment(att as EditPromptAttachment);
+	if (kind === "quote") return t("attachContent", { path: att.name ?? att.path });
+	return attachmentLabel(kind, { name: att.name ?? uploadPath, path: att.path, lines: att.lines }, t);
+}
+
+/** 编辑重问里附件 chip 的图标：与消息里的附件卡同源（只走 `HostIcon` 词表）。 */
+export function editAttIcon(att: PromptAttachment): string {
+	return attachmentIcon(attachmentKindOfAttachment(att as EditPromptAttachment));
 }
 
 const SLOT_ICONS: Record<string, ReactNode> = {

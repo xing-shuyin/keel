@@ -1060,6 +1060,7 @@
 	"bridgedVisionDetail": "图片已由视觉桥转写（当前模型不支持识图）",
 	"folderNotExpanded": "文件夹，未展开内容 —— 智能体会按需浏览目录",
 	"fileNotExpanded": "文件较大（{size}），未展开内容 —— 智能体会按需读取",
+	"fileNotExpandedNoSize": "文件未展开内容 —— 智能体会按需读取",
 	"role.user": "你",
 	"role.assistant": "pi",
 	"role.tool": "工具",

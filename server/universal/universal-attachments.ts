@@ -5,6 +5,7 @@ import type { PromptAttachment, UiMessage } from "../protocol.js";
 import { readSkillInstruction, type DiscoveredSkill } from "../skill-discovery.js";
 import { isRemoteWorkspaceUri } from "../remote-ssh-service.js";
 import { CLIENT_ID_PATTERN, saveUpload, uploadsRoot } from "../uploads.js";
+import { attachmentCardDetails } from "../../packages/keel/src/contracts/attachment-cards.js";
 
 export function formatUnavailableCanvasReference(att: PromptAttachment): string {
 	const escape = (s: string) =>
@@ -162,11 +163,11 @@ export function createAttachmentUiMessages(attachments: PromptAttachment[], time
 				customType: "file",
 				timestamp,
 				content: [{ type: "image", dataUrl }],
-				details: {
+				details: attachmentCardDetails({
+					kind: "image",
 					name: att.name || "image.png",
-					mode: "image",
 					size: Buffer.byteLength(encoded, "base64"),
-				},
+				}),
 			});
 			continue;
 		}
@@ -178,10 +179,7 @@ export function createAttachmentUiMessages(attachments: PromptAttachment[], time
 				customType: "file",
 				timestamp,
 				content: [{ type: "text", text: att.quote.text }],
-				details: {
-					mode: "quote",
-					quote: att.quote,
-				},
+				details: attachmentCardDetails({ kind: "quote", quote: att.quote }),
 			});
 			continue;
 		}
@@ -193,11 +191,11 @@ export function createAttachmentUiMessages(attachments: PromptAttachment[], time
 				customType: "file",
 				timestamp,
 				content: [{ type: "text", text: `<browser-page url="${att.path}" title="${att.name || att.path}" />` }],
-				details: {
-					name: att.name || att.path,
-					path: att.path,
-					mode: "page",
-				},
+				details: attachmentCardDetails({
+					kind: "page",
+					url: att.path,
+					title: att.name || att.path,
+				}),
 			});
 			continue;
 		}
@@ -215,14 +213,12 @@ export function createAttachmentUiMessages(attachments: PromptAttachment[], time
 				customType: "file",
 				timestamp,
 				content: [{ type: "text", text: `<file path="${att.uploadPath}" />` }],
-				details: {
+				details: attachmentCardDetails({
+					kind: "upload",
 					name: att.name || basename(att.uploadPath),
 					path: att.uploadPath,
-					mode: "reference",
 					...(size !== undefined ? { size } : {}),
-					upload: true,
-					isDir: false,
-				},
+				}),
 			});
 			continue;
 		}
@@ -234,7 +230,11 @@ export function createAttachmentUiMessages(attachments: PromptAttachment[], time
 				customType: "file",
 				timestamp,
 				content: [{ type: "text", text: formatUnavailableCanvasReference(att) }],
-				details: { mode: "canvas", path: att.path, name: att.name || att.path, title: att.name || att.path },
+				details: attachmentCardDetails({
+					kind: "canvas",
+					graphId: att.path,
+					title: att.name || att.path,
+				}),
 			});
 			continue;
 		}
@@ -256,7 +256,12 @@ export function createAttachmentUiMessages(attachments: PromptAttachment[], time
 							text: `<conversation-ref ${conversationId ? `id="${conversationId}"` : `path="${sessionPath}"`} title="${name}" />`,
 						},
 					],
-					details: { name, path: conversationId ?? sessionPath, mode: "conversation", conversationId, sessionPath },
+					details: attachmentCardDetails({
+						kind: "conversation",
+						name,
+						...(conversationId ? { conversationId } : {}),
+						...(sessionPath ? { sessionPath } : {}),
+					}),
 				});
 			}
 			continue;
@@ -271,7 +276,7 @@ export function createAttachmentUiMessages(attachments: PromptAttachment[], time
 					customType: "file",
 					timestamp,
 					content: [{ type: "text", text: `<terminal-ref id="${terminalId}" title="${name}" />` }],
-					details: { mode: "terminal", path: "", name, terminalId },
+					details: attachmentCardDetails({ kind: "terminal", terminalId, title: name }),
 				});
 			}
 			continue;
@@ -299,14 +304,15 @@ export function createAttachmentUiMessages(attachments: PromptAttachment[], time
 				customType: "file",
 				timestamp,
 				content: [{ type: "text", text }],
-				details: {
-					name: att.name || basename(att.path),
-					path: att.path,
-					mode: isLines ? "lines" : "reference",
-					...(size !== undefined ? { size } : {}),
-					isDir,
-					...(isLines ? { startLine: att.lines!.start, endLine: att.lines!.end } : {}),
-				},
+				details: isDir
+					? attachmentCardDetails({ kind: "folder", name: att.name || basename(att.path), path: att.path })
+					: attachmentCardDetails({
+							kind: "file",
+							name: att.name || basename(att.path),
+							path: att.path,
+							...(size !== undefined ? { size } : {}),
+							...(isLines ? { lines: att.lines! } : {}),
+						}),
 			});
 		}
 	}

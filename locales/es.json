@@ -1064,6 +1064,7 @@
 		"bridgedVisionDetail": "La imagen ha sido transcrita por el puente visual (el modelo actual no reconoce imágenes)",
 		"folderNotExpanded": "Carpeta, contenido sin expandir — el agente explorará el directorio según lo necesite",
 		"fileNotExpanded": "Archivo grande ({size}), contenido sin expandir — el agente lo leerá según lo necesite",
+		"fileNotExpandedNoSize": "Content not expanded — the agent will read it as needed",
 		"role.user": "You",
 		"role.assistant": "pi",
 		"role.tool": "Tool",

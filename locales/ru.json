@@ -1064,6 +1064,7 @@
 		"bridgedVisionDetail": "Изображение транскрибировано визуальным мостом (текущая модель не поддерживает распознавание изображений)",
 		"folderNotExpanded": "Папка, содержимое не раскрыто — агент просмотрит каталог по мере необходимости",
 		"fileNotExpanded": "Файл большой ({size}), содержимое не раскрыто — агент прочитает его по мере необходимости",
+		"fileNotExpandedNoSize": "Content not expanded — the agent will read it as needed",
 		"role.user": "Вы",
 		"role.assistant": "pi",
 		"role.tool": "Инструмент",
