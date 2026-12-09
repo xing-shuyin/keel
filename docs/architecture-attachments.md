@@ -87,6 +87,10 @@
 
 **两个 replace 输入框都会预填"原本的提示词"**（settings_state 带 `defaultSystemPrompt` + `visionBridgeDefaultPrompt`）：切换替换模式时空输入框自动填入内置默认文本供直接修改，内容与默认一致时保存为空（= 使用默认），切回 append 不会出现重复追加。
 
+## 附件卡片的真值是 `content`
+
+历史消息里的附件卡（`customType: "file"`）回放时原样取自会话 JSON，没人替它重算，所以**渲染只能认 `content`**：`web/src/features/messages/blocks/AuxCards.tsx` 的 `isReference` 是「`details.mode === "reference"` 且没有可用 `dataUrl`」——手里有图就按图片卡渲染（可展开、点进灯箱），`mode` 只说明「凭什么打开」（路径引用 / 网页 / 对话 / 画布 / 终端），没有否决权。生产者 `details.mode` 仍要与内容对齐（pi 引擎 `server/attachments.ts`、universal 引擎 `server/universal/universal-attachments.ts` 的内嵌图都是 `mode: "image"` + `size`）；两侧都对齐后，升级前写下的 `reference` + 内嵌图旧卡片也不会退化成不可点的「仅引用」卡（#1144）。
+
 ## 文件对话（无工作区路径）
 
 拖入输入框 / 📎 上传的任意文件可一次选择多个，每一项带 `attachments[].fileData`（base64）发送。服务端按数组逐项校验 `MAX_UPLOAD_BYTES`，写入内容寻址附件库，并以**绝对路径** reference 附加（read 工具支持绝对路径）。每项各有独立的 `attachmentHash`、名称和 MIME，队列恢复时按原顺序逐项重读，不再内联小文本。前端分流（`isRasterImage`）：**只有栅格图片**（png/jpeg/gif/webp/bmp/avif…）走 imageData 管线；**SVG 等矢量格式排除**——createImageBitmap 解码 SVG 会失败，SVG 作为普通文件附加让模型读源码更有用，其余文件走 fileData。
