@@ -452,7 +452,8 @@ export class UniversalSession implements DispatchSession {
 	private engineActive = false;
 	private rev = 1;
 	private version = 1;
-	private activeConvId: string;
+	// 只由 `activateConversation()` / 少数建新对话的路径写入（构造器里必然写一次，TS 看不到方法内的赋值）。
+	private activeConvId = "";
 	private conversations = new Map<string, UniversalConversation>();
 	private readonly conversationDrivers = new Map<string, BaseAgentDriver>();
 	private readonly activeTurns = new Map<string, ActiveUniversalTurn>();
@@ -914,23 +915,22 @@ export class UniversalSession implements DispatchSession {
 			// 「另一处」行里能看到被占的那条，需要时再接手。
 			const free = existing.find((c) => !c.isSubagent && !opts.isHeldElsewhere?.(c.id));
 			if (free) {
-				this.activeConvId = free.id;
+				this.conversationDrivers.set(free.id, this.driver);
+				this.activateConversation(free);
 			} else {
 				const initialConv = this.createEmptyConversation("新对话");
-				this.activeConvId = initialConv.id;
-				this.conversations.set(initialConv.id, initialConv);
+				this.conversationDrivers.set(initialConv.id, this.driver);
+				this.activateConversation(initialConv);
 			}
 		} else {
 			const initialConv = this.createEmptyConversation("新对话");
-			this.activeConvId = initialConv.id;
-			this.conversations.set(initialConv.id, initialConv);
+			this.conversationDrivers.set(initialConv.id, this.driver);
+			this.activateConversation(initialConv);
 		}
 
 		if (typeof this.stateStore?.remember === "function" && this.cwd) {
 			this.stateStore.remember(this.clientId, this.cwd, { promote: false, clearTombstone: false });
 		}
-		this.conversationDrivers.set(this.activeConvId, this.driver);
-		this.maybeReplayAcpSubagents(this.activeConvId);
 
 		if (this.driver instanceof CodexDriver) {
 			void probeCodex()
@@ -1433,8 +1433,7 @@ export class UniversalSession implements DispatchSession {
 		if (!conv) return false;
 		if (normalizePathKey(conv.cwd ?? this.cwd) !== normalizePathKey(this.cwd)) return false;
 		conv.cwd = conv.cwd ?? this.cwd;
-		this.conversations.set(conv.id, conv);
-		this.activeConvId = conv.id;
+		this.activateConversation(conv);
 		this.emitConversations();
 		this.flushSnapshot(true);
 		void this.refreshSessions();
@@ -2487,9 +2486,7 @@ export class UniversalSession implements DispatchSession {
 			conv = this.conversations.get(id) ?? conv;
 		}
 		if (conv) {
-			this.conversations.set(conv.id, conv);
-			this.activeConvId = conv.id;
-			this.scheduleAcpReplay(conv.id);
+			this.activateConversation(conv);
 		} else {
 			this.emitNotice(
 				"warning",
@@ -2634,11 +2631,9 @@ export class UniversalSession implements DispatchSession {
 				(c) => normalizePathKey(c.cwd ?? this.cwd) === normalizePathKey(this.cwd) && !c.isSubagent,
 			);
 			if (remaining.length > 0) {
-				this.activeConvId = remaining[0].id;
+				this.activateConversation(remaining[0]);
 			} else {
-				const blank = this.createEmptyConversation("新对话", false);
-				this.conversations.set(blank.id, blank);
-				this.activeConvId = blank.id;
+				this.activateConversation(this.createEmptyConversation("新对话", false));
 			}
 		}
 
@@ -2704,9 +2699,9 @@ export class UniversalSession implements DispatchSession {
 			);
 			const nonSubagents = curConvs.filter((c) => !c.isSubagent);
 			if (nonSubagents.length > 0) {
-				this.activeConvId = nonSubagents[0].id;
+				this.activateConversation(nonSubagents[0]);
 			} else if (curConvs.length > 0) {
-				this.activeConvId = curConvs[0].id;
+				this.activateConversation(curConvs[0]);
 			} else {
 				await this.newChat();
 				return;
@@ -3451,17 +3446,15 @@ export class UniversalSession implements DispatchSession {
 						this.conversations.set(conv.id, conv);
 					}
 				}
-				this.activeConvId = existing[0].id;
+				this.activateConversation(this.conversations.get(existing[0].id) ?? existing[0]);
 			} else {
 				const inMemForCwd = Array.from(this.conversations.values()).filter(
 					(c) => normalizePathKey(c.cwd ?? this.cwd) === normalizePathKey(this.cwd),
 				);
 				if (inMemForCwd.length > 0) {
-					this.activeConvId = inMemForCwd[0].id;
+					this.activateConversation(inMemForCwd[0]);
 				} else {
-					const initialConv = this.createEmptyConversation("新对话");
-					this.activeConvId = initialConv.id;
-					this.conversations.set(initialConv.id, initialConv);
+					this.activateConversation(this.createEmptyConversation("新对话"));
 				}
 			}
 
@@ -4949,6 +4942,19 @@ export class UniversalSession implements DispatchSession {
 		};
 	}
 
+	/**
+	 * 让某条（可能来自存储的）对话成为当前对话——**所有会落到历史会话上的路径都走这里**。
+	 *
+	 * 原生子会话不落盘，从存储读回来的对话在内存里没有子行；重放必须在「它变成当前对话」这一处
+	 * 排队，而不是在每个赋值 `activeConvId` 的调用点各补一次（漏一处就是「打开历史对话看不到子代理」）。
+	 * 抖动的 250ms 顺带把「连点几条历史」合并成最后一条。
+	 */
+	private activateConversation(conv: UniversalConversation): void {
+		this.conversations.set(conv.id, conv);
+		this.activeConvId = conv.id;
+		this.scheduleAcpReplay(conv.id);
+	}
+
 	/** Native child conversation ids the saved root transcript's synthesized cards point at. */
 	private expectedAcpChildConvIds(conv: UniversalConversation): Set<string> {
 		const ids = new Set<string>();
@@ -5064,6 +5070,7 @@ export class UniversalSession implements DispatchSession {
 		}
 		if (remove.size === 0) return;
 		for (const id of remove) this.conversations.delete(id);
+		// 不走 `activateConversation`：这里是重放/新回合开始前的清场，再排一次重放只会自己打自己。
 		if (remove.has(this.activeConvId)) this.activeConvId = rootConvId;
 		this.emitConversations();
 		this.flushSnapshot();

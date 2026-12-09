@@ -184,6 +184,146 @@ function subagentMessageFromUpdate(update: Record<string, any>, replaying: boole
 	return message;
 }
 
+interface AcpToolCallTarget {
+	onToolStart(callId: string, toolName: string, args: Record<string, unknown>): void;
+	onToolArgs?(callId: string, args: Record<string, unknown>): void;
+	onToolUpdate?(callId: string, outputDelta: string): void;
+	onToolEnd(callId: string, result: { output?: string; error?: string }): void;
+}
+
+/** Root-only readings of a tool call: a Task call may stand in for a native child, TodoWrite carries the plan. */
+interface AcpToolCallHooks {
+	bridgeTaskTool?(callId: string, toolName: string, update: Record<string, any>): boolean;
+	bridgeSteps?(key: string, toolName: string, update: Record<string, any>): void;
+}
+
+/**
+ * One ACP tool-call stream → one tool card, whoever is watching.
+ *
+ * A root turn, a native child's traffic and a `session/load` replay all see the same shapes
+ * (`tool_call` → growing `tool_call_update` → `completed`/`failed`), so they share one lifecycle:
+ * start on the first frame that names the call, forward only genuinely new arguments, accumulate
+ * streamed output (Codex `_meta.terminal_output_delta` is a delta, and the final frame may carry
+ * nothing but an exit code), settle exactly once. `trackLifecycle` is off for child traffic and for
+ * root history being replayed — there the transcript is rebuilt, not followed live.
+ *
+ * 单源：重放不要另写一份「够用就行」的卡形态，否则源里补的每一条输出语义都得在副本里再补一次。
+ */
+class AcpToolCallRouter {
+	private readonly started = new Set<string>();
+	private readonly ended = new Set<string>();
+	/** Last forwarded argument snapshot per call — ACP keeps resending the growing `rawInput`. */
+	private readonly argsText = new Map<string, string>();
+	private readonly names = new Map<string, string>();
+	/** Accumulated streaming output, or the initial `tool_call.content` (Codex FileChangeReporter diffs). */
+	private readonly outputChunks = new Map<string, string>();
+
+	constructor(
+		private readonly label: string,
+		private readonly hooks: AcpToolCallHooks = {},
+	) {}
+
+	/** Tool name as the first frames declared it; later frames often omit it. */
+	nameOf(key: string, update: Record<string, any>): string {
+		const rawName = extractAcpToolName(update);
+		if (rawName !== "tool") this.names.set(key, rawName);
+		return this.names.get(key) ?? rawName;
+	}
+
+	/** Root replay drops the card but keeps the plan board fed: it reads the tool name, not the output. */
+	observeName(sessionKey: string, callId: string, update: Record<string, any>): void {
+		const key = `${sessionKey}:${callId}`;
+		this.hooks.bridgeSteps?.(key, this.nameOf(key, update), update);
+	}
+
+	handle(
+		sessionKey: string,
+		kind: "tool_call" | "tool_call_update",
+		update: Record<string, any>,
+		targetSink: AcpToolCallTarget,
+		trackLifecycle: boolean,
+	): void {
+		const id = String(update.toolCallId ?? "");
+		if (!id) return;
+		const key = `${sessionKey}:${id}`;
+		const rawName = this.nameOf(key, update);
+		if (trackLifecycle && this.hooks.bridgeTaskTool?.(id, rawName, update)) return;
+		if (trackLifecycle) this.hooks.bridgeSteps?.(key, rawName, update);
+		if (kind === "tool_call") {
+			if (!trackLifecycle || !this.started.has(id)) {
+				if (trackLifecycle) this.started.add(id);
+				targetSink.onToolStart(id, rawName, extractAcpToolArgs(update));
+			}
+			const initial = extractAcpToolOutput(update, this.label);
+			if (initial.output) this.outputChunks.set(key, initial.output);
+			if (update.status === "completed" || update.status === "failed") {
+				if (!trackLifecycle || !this.ended.has(id)) {
+					if (trackLifecycle) this.ended.add(id);
+					this.outputChunks.delete(key);
+					this.argsText.delete(key);
+					this.names.delete(key);
+					targetSink.onToolEnd(id, initial);
+				}
+			}
+			return;
+		}
+		if (trackLifecycle && !this.started.has(id)) {
+			this.started.add(id);
+			targetSink.onToolStart(id, rawName, extractAcpToolArgs(update));
+		} else {
+			this.forwardArgs(key, id, update, targetSink);
+		}
+		if (update.status === "completed" || update.status === "failed") {
+			if (trackLifecycle && this.ended.has(id)) return;
+			if (trackLifecycle) this.ended.add(id);
+			const finalOut = extractAcpToolOutput(update, this.label);
+			const accumulated = this.outputChunks.get(key);
+			this.outputChunks.delete(key);
+			this.argsText.delete(key);
+			this.names.delete(key);
+			let mergedOutput = finalOut.output;
+			if (accumulated) {
+				if (!mergedOutput || isAcpExitCodeOnlyOutput(update)) {
+					mergedOutput = accumulated;
+				} else if (update._meta?.terminal_output_delta || update._meta?.mcp_output_delta) {
+					mergedOutput = accumulated + mergedOutput;
+				}
+			}
+			targetSink.onToolEnd(id, {
+				...(mergedOutput !== undefined ? { output: mergedOutput } : {}),
+				...(finalOut.error !== undefined ? { error: finalOut.error } : {}),
+			});
+			return;
+		}
+		if (trackLifecycle && this.ended.has(id)) return;
+		const partial = extractAcpToolOutput(update, this.label);
+		if (partial.output) {
+			if (update._meta?.terminal_output_delta || update._meta?.mcp_output_delta) {
+				this.outputChunks.set(key, (this.outputChunks.get(key) ?? "") + partial.output);
+			} else {
+				this.outputChunks.set(key, partial.output);
+			}
+			if (typeof targetSink.onToolUpdate === "function") {
+				targetSink.onToolUpdate(id, partial.output);
+			}
+		} else if (!trackLifecycle && typeof targetSink.onToolUpdate !== "function") {
+			// Cards are created on the first frame that says anything: an update-only sink would
+			// otherwise never grow a card for a call the engine only ever announces mid-stream.
+			targetSink.onToolStart(id, extractAcpToolName(update), extractAcpToolArgs(update));
+		}
+	}
+
+	private forwardArgs(key: string, id: string, update: Record<string, any>, targetSink: AcpToolCallTarget): void {
+		if (typeof targetSink.onToolArgs !== "function") return;
+		const args = extractAcpToolArgs(update);
+		const text = Object.keys(args).length > 0 ? JSON.stringify(args) : "";
+		if (text && this.argsText.get(key) !== text) {
+			this.argsText.set(key, text);
+			targetSink.onToolArgs(id, args);
+		}
+	}
+}
+
 /**
  * Reusable base driver for any Agent Client Protocol (ACP) compliant agent over stdio.
  * Subclasses only need to supply `id`, `name`, `capabilities`, `resolveLaunch`, and any
@@ -564,15 +704,6 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		let contextUsed: number | undefined;
 		/** `usage_update.cost`: 引擎的会话累计成本读数（宿主取差分）。 */
 		let cost: { amount?: number; currency?: string } | undefined;
-		const startedTools = new Set<string>();
-		const endedTools = new Set<string>();
-		// Last forwarded argument snapshot per call — ACP keeps resending the growing
-		// `rawInput` on every `tool_call_update`; only forward genuine changes.
-		const toolArgsText = new Map<string, string>();
-		const toolNames = new Map<string, string>();
-		// Accumulated streaming output (e.g. Codex `_meta.terminal_output_delta`) or initial
-		// `tool_call.content` (e.g. Codex `FileChangeReporter` diffs) per call.
-		const toolOutputChunks = new Map<string, string>();
 		const bridgedTaskCalls = new Map<
 			string,
 			{
@@ -672,8 +803,7 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		};
 		const isUpdateStepsTool = (name: string): boolean => /(?:^|[:/_])update_steps$/i.test(name);
 		const isTodoWriteTool = (name: string): boolean => /(?:^|[:/_])todo_?write$/i.test(name);
-		const maybeBridgeUpdateSteps = (key: string, update: Record<string, any>) => {
-			const name = toolNames.get(key) ?? extractAcpToolName(update);
+		const bridgeSteps = (key: string, name: string, update: Record<string, any>) => {
 			if (isUpdateStepsTool(name)) {
 				const args = extractAcpToolArgs(update);
 				if (Array.isArray(args.steps)) {
@@ -688,101 +818,12 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 				}
 			}
 		};
-		const forwardToolArgs = (
-			sessionKey: string,
-			id: string,
-			update: Record<string, any>,
-			targetSink: { onToolArgs?(callId: string, args: Record<string, unknown>): void },
-		) => {
-			if (!id || typeof targetSink.onToolArgs !== "function") return;
-			const args = extractAcpToolArgs(update);
-			const text = Object.keys(args).length > 0 ? JSON.stringify(args) : "";
-			const key = `${sessionKey}:${id}`;
-			if (text && toolArgsText.get(key) !== text) {
-				toolArgsText.set(key, text);
-				targetSink.onToolArgs(id, args);
-			}
-		};
-		const handleToolCallEvent = (
-			sessionKey: string,
-			kind: "tool_call" | "tool_call_update",
-			update: Record<string, any>,
-			targetSink: {
-				onToolStart(callId: string, toolName: string, args: Record<string, unknown>): void;
-				onToolArgs?(callId: string, args: Record<string, unknown>): void;
-				onToolUpdate?(callId: string, outputDelta: string): void;
-				onToolEnd(callId: string, result: { output?: string; error?: string }): void;
-			},
-			trackLifecycle: boolean,
-		) => {
-			const id = String(update.toolCallId ?? "");
-			if (!id) return;
-			const key = `${sessionKey}:${id}`;
-			const rawName = extractAcpToolName(update);
-			if (rawName !== "tool") toolNames.set(key, rawName);
-			if (trackLifecycle && maybeBridgeTaskTool(id, toolNames.get(key) ?? rawName, update)) return;
-			if (trackLifecycle) maybeBridgeUpdateSteps(key, update);
-			if (kind === "tool_call") {
-				if (!trackLifecycle || !startedTools.has(id)) {
-					if (trackLifecycle) startedTools.add(id);
-					targetSink.onToolStart(id, rawName, extractAcpToolArgs(update));
-				}
-				const initial = extractAcpToolOutput(update, this.name);
-				if (initial.output) toolOutputChunks.set(key, initial.output);
-				if (update.status === "completed" || update.status === "failed") {
-					if (!trackLifecycle || !endedTools.has(id)) {
-						if (trackLifecycle) endedTools.add(id);
-						toolOutputChunks.delete(key);
-						toolArgsText.delete(key);
-						toolNames.delete(key);
-						targetSink.onToolEnd(id, initial);
-					}
-				}
-				return;
-			}
-			if (trackLifecycle && !startedTools.has(id)) {
-				startedTools.add(id);
-				targetSink.onToolStart(id, rawName, extractAcpToolArgs(update));
-			} else {
-				forwardToolArgs(sessionKey, id, update, targetSink);
-			}
-			if (update.status === "completed" || update.status === "failed") {
-				if (trackLifecycle && endedTools.has(id)) return;
-				if (trackLifecycle) endedTools.add(id);
-				const finalOut = extractAcpToolOutput(update, this.name);
-				const accumulated = toolOutputChunks.get(key);
-				toolOutputChunks.delete(key);
-				toolArgsText.delete(key);
-				toolNames.delete(key);
-				let mergedOutput = finalOut.output;
-				if (accumulated) {
-					if (!mergedOutput || isAcpExitCodeOnlyOutput(update)) {
-						mergedOutput = accumulated;
-					} else if (update._meta?.terminal_output_delta || update._meta?.mcp_output_delta) {
-						mergedOutput = accumulated + mergedOutput;
-					}
-				}
-				targetSink.onToolEnd(id, {
-					...(mergedOutput !== undefined ? { output: mergedOutput } : {}),
-					...(finalOut.error !== undefined ? { error: finalOut.error } : {}),
-				});
-				return;
-			}
-			if (trackLifecycle && endedTools.has(id)) return;
-			const partial = extractAcpToolOutput(update, this.name);
-			if (partial.output) {
-				if (update._meta?.terminal_output_delta || update._meta?.mcp_output_delta) {
-					toolOutputChunks.set(key, (toolOutputChunks.get(key) ?? "") + partial.output);
-				} else {
-					toolOutputChunks.set(key, partial.output);
-				}
-				if (typeof targetSink.onToolUpdate === "function") {
-					targetSink.onToolUpdate(id, partial.output);
-				}
-			} else if (!trackLifecycle && typeof targetSink.onToolUpdate !== "function") {
-				targetSink.onToolStart(id, extractAcpToolName(update), extractAcpToolArgs(update));
-			}
-		};
+		// 根回合、子会话流量、历史重放共用同一条工具卡生命周期（AcpToolCallRouter）。
+		const tools = new AcpToolCallRouter(this.name, {
+			bridgeTaskTool: (id, toolName, update) => maybeBridgeTaskTool(id, toolName, update),
+			bridgeSteps,
+		});
+
 		const pendingAsyncElicitations = new Set<Promise<{ replyText: string | null }>>();
 		/** Native subagent sessions announced on this connection, by child session id. */
 		const subagentSinks = new Map<string, AgentSubagentSink>();
@@ -945,7 +986,7 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 					} else if (kind === "agent_thought_chunk" && typeof update.content?.text === "string") {
 						childSink.onThinkingDelta(update.content.text);
 					} else if (kind === "tool_call" || kind === "tool_call_update") {
-						handleToolCallEvent(outerSessionId, kind, update, childSink, false);
+						tools.handle(outerSessionId, kind, update, childSink, false);
 					} else if (kind === "session_message") {
 						childSink.onMessage?.(subagentMessageFromUpdate(update, replaying));
 					}
@@ -998,13 +1039,9 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 					if (kind === "available_commands_update" && Array.isArray(update.availableCommands)) {
 						this.updateNativeSlashCommands(update.availableCommands);
 					} else if (kind === "tool_call" || kind === "tool_call_update") {
+						// 根历史整段丢弃，但计划板仍要读这些帧里的工具名。
 						const id = String(update.toolCallId ?? "");
-						if (id) {
-							const key = `${outerSessionId}:${id}`;
-							const rawName = extractAcpToolName(update);
-							if (rawName !== "tool") toolNames.set(key, rawName);
-							maybeBridgeUpdateSteps(key, update);
-						}
+						if (id) tools.observeName(outerSessionId, id, update);
 					} else if ((kind === "plan_update" || kind === "plan_removed") && handlePlanSessionUpdate(kind, update)) {
 						// Replay plan_update/plan_removed on session/load while ignoring legacy `plan` replays.
 					} else {
@@ -1018,7 +1055,7 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 				} else if (kind === "agent_thought_chunk" && typeof update.content?.text === "string") {
 					sink.onThinkingDelta(update.content.text);
 				} else if (kind === "tool_call" || kind === "tool_call_update") {
-					handleToolCallEvent(outerSessionId, kind, update, sink, true);
+					tools.handle(outerSessionId, kind, update, sink, true);
 				} else if (kind === "usage_update") {
 					// ACP `UsageUpdate` = { used, size, cost? }：size 是模型的上下文窗口，
 					// used 是当前占用。窗口给底栏的分母，占用给分子（两者都只有引擎知道）。
@@ -1306,11 +1343,10 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		this.active = run;
 
 		let settled = false;
+		// 与真回合同一个工具卡生命周期：重放出来的子会话转录必须和活着时一模一样，流式输出也算。
+		const tools = new AcpToolCallRouter(this.name);
 		const subagentSinks = new Map<string, AgentSubagentSink>();
 		const subagentInfo = new Map<string, AgentSubagentInfo>();
-		const startedTools = new Set<string>();
-		const endedTools = new Set<string>();
-		const toolArgsText = new Map<string, string>();
 
 		const handleSubagentUpdate = (update: Record<string, any>, parentSessionId: string) => {
 			const childSessionId = typeof update.sessionId === "string" ? update.sessionId : "";
@@ -1326,39 +1362,6 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 				subagentSinks.set(childSessionId, childSink);
 			}
 			childSink.onState(merged);
-		};
-
-		// Replay only needs the final transcript shape: start a tool from the first frame
-		// that names it, forward later arguments, and settle it on completed/failed.
-		const handleReplayTool = (
-			sessionKey: string,
-			kind: "tool_call" | "tool_call_update",
-			update: Record<string, any>,
-			targetSink: AgentSubagentSink,
-		) => {
-			const id = String(update.toolCallId ?? "");
-			if (!id) return;
-			const key = `${sessionKey}:${id}`;
-			const name = extractAcpToolName(update);
-			const args = extractAcpToolArgs(update);
-			if (!startedTools.has(key)) {
-				startedTools.add(key);
-				targetSink.onToolStart(id, name, args);
-			} else if (kind === "tool_call_update" && Object.keys(args).length > 0) {
-				const text = JSON.stringify(args);
-				if (toolArgsText.get(key) !== text) {
-					toolArgsText.set(key, text);
-					targetSink.onToolArgs?.(id, args);
-				}
-			}
-			if ((update.status === "completed" || update.status === "failed") && !endedTools.has(key)) {
-				endedTools.add(key);
-				const out = extractAcpToolOutput(update, this.name);
-				targetSink.onToolEnd(id, {
-					...(out.output !== undefined ? { output: out.output } : {}),
-					...(out.error !== undefined ? { error: out.error } : {}),
-				});
-			}
 		};
 
 		const connection = new AcpConnection(
@@ -1382,7 +1385,7 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 					} else if (kind === "agent_thought_chunk" && typeof update.content?.text === "string") {
 						childSink.onThinkingDelta(update.content.text);
 					} else if (kind === "tool_call" || kind === "tool_call_update") {
-						handleReplayTool(outerSessionId, kind, update, childSink);
+						tools.handle(outerSessionId, kind, update, childSink, false);
 					} else if (kind === "session_message") {
 						childSink.onMessage?.(subagentMessageFromUpdate(update, true));
 					}

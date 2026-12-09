@@ -643,6 +643,82 @@ describe("Universal Agent 底座体系单测", () => {
 			session.dispose();
 		});
 
+		it("切项目落到一条历史对话时也重建原生子代理行（不只在 switchConversation）", async () => {
+			const projA = join(tempDir, "proj-a");
+			const projB = join(tempDir, "proj-b");
+			mkdirSync(projA, { recursive: true });
+			mkdirSync(projB, { recursive: true });
+
+			const store = new UniversalSessionStore(tempDir);
+			await store.saveConversation(projB, {
+				id: "conv-proj-b",
+				cwd: projB,
+				title: "B 的历史",
+				driverSessionId: "root-b",
+				createdAt: 2000,
+				updatedAt: 2000,
+				messages: [
+					{
+						id: "a-b",
+						role: "assistant",
+						timestamp: 2000,
+						content: [
+							{
+								type: "toolCall",
+								id: "sa-b",
+								name: "conversation",
+								argumentsText: JSON.stringify({ action: "spawn", prompt: "", convId: "acp-sa-b" }),
+							},
+						],
+					},
+				],
+			});
+
+			class ReplayMockDriver extends MockAgentDriver {
+				readonly replayed: string[] = [];
+				override readonly capabilities = {
+					supportsTreeFork: false,
+					supportsHistoryEdit: false,
+					supportsToolPromptOverride: false,
+					supportsModelSwitch: true,
+					supportsThinkingLevels: true,
+					supportsSubagents: true,
+				};
+
+				override async replaySession(sessionId: string, sink: AgentEventSink): Promise<boolean> {
+					this.replayed.push(sessionId);
+					sink.onSubagentReset?.();
+					const info = {
+						sessionId: "b",
+						parentSessionId: sessionId,
+						title: "B 的子代理",
+						replaying: true,
+						state: { state: "idle" },
+					};
+					sink.onSubagentSpawned?.(info)?.onTextDelta("replayed");
+					return true;
+				}
+			}
+
+			const driver = new ReplayMockDriver(projA);
+			const session = new UniversalSession({
+				clientId: "test-replay-on-project-switch",
+				cwd: projA,
+				send: () => {},
+				store,
+				driver,
+				// 切项目后 conversationDriver() 才拿得到同一条驱动，重放才可观测。
+				driverFactory: () => driver,
+			});
+
+			await session.setCwd(projB);
+			expect((session as any).activeConvId).toBe("conv-proj-b");
+			await vi.waitFor(() => expect(driver.replayed).toEqual(["root-b"]));
+			expect(session.getMessagesOfConversation("acp-sa-b")?.length ?? 0).toBeGreaterThan(0);
+
+			session.dispose();
+		});
+
 		it("模型列表保留驱动提供的 reasoning/vision/provider，不再硬编码 true", async () => {
 			class MetadataDriver extends MockAgentDriver {
 				override async listModels() {

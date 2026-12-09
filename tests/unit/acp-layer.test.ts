@@ -1249,6 +1249,52 @@ describe("AcpAgentDriver", () => {
 		expect(spawnMock).toHaveBeenCalledTimes(1);
 	});
 
+	it("accumulates a replayed child's streamed tool output instead of trusting the last frame", async () => {
+		const child = makeFakeChild((msg) => {
+			if (msg.method === "initialize") return { protocolVersion: 1, agentCapabilities: { loadSession: true } };
+			if (msg.method === "session/load") {
+				child.emitUpdate({ sessionUpdate: "subagent_update", sessionId: "child-1", title: "Old child" }, "root-1");
+				child.emitUpdate(
+					{
+						sessionUpdate: "tool_call",
+						toolCallId: "ct-9",
+						title: "bash",
+						rawInput: { command: "ls" },
+						status: "in_progress",
+					},
+					"child-1",
+				);
+				for (const data of ["a\n", "b\n"]) {
+					child.emitUpdate(
+						{
+							sessionUpdate: "tool_call_update",
+							toolCallId: "ct-9",
+							status: "in_progress",
+							_meta: { terminal_output_delta: { data } },
+						},
+						"child-1",
+					);
+				}
+				// 收尾帧只带退出码：真正的内容在增量里。
+				child.emitUpdate(
+					{ sessionUpdate: "tool_call_update", toolCallId: "ct-9", status: "completed", rawOutput: { exit_code: 0 } },
+					"child-1",
+				);
+				return { sessionId: "root-1" };
+			}
+			return undefined;
+		});
+		spawnMock.mockReturnValueOnce(child);
+
+		const childSink = makeSubagentSink();
+		const sink = makeSink({ onSubagentSpawned: vi.fn().mockReturnValue(childSink) } as Partial<AgentEventSink>);
+		const driver = new TestAcpDriver(process.cwd());
+
+		expect(await driver.replaySession("root-1", sink as unknown as AgentEventSink)).toBe(true);
+		expect(childSink.onToolStart).toHaveBeenCalledWith("ct-9", "bash", { command: "ls" });
+		expect(childSink.onToolEnd).toHaveBeenCalledWith("ct-9", { output: "a\nb\n" });
+	});
+
 	it("runs the same per-run cleanup a live turn runs after a replay", async () => {
 		class CleanupAcpDriver extends TestAcpDriver {
 			cleanups = 0;
