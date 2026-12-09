@@ -1403,6 +1403,7 @@ export class ClientStateStore {
 	getClientEngine(clientId: string): EngineId | undefined {
 		const eng = this.load()[clientId]?.engine;
 		return eng === "pi" ||
+			eng === "pi-acp" ||
 			eng === "dsh" ||
 			eng === "codex" ||
 			eng === "claude" ||
@@ -1424,6 +1425,7 @@ export class ClientStateStore {
 	getDefaultEngine(): EngineId | undefined {
 		const eng = this.load()[ClientStateStore.GLOBAL_SETTINGS_KEY]?.defaultEngine;
 		return eng === "pi" ||
+			eng === "pi-acp" ||
 			eng === "dsh" ||
 			eng === "codex" ||
 			eng === "claude" ||

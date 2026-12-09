@@ -952,17 +952,19 @@ let currentDefaultEngine: EngineId =
 			? "opencode"
 			: EXPLICIT_ENGINE_ARG === "dsh"
 				? "dsh"
-				: EXPLICIT_ENGINE_ARG === "codex"
-					? "codex"
-					: EXPLICIT_ENGINE_ARG === "durable"
-						? "durable"
-						: EXPLICIT_ENGINE_ARG === "keel"
-							? "keel"
-							: EXPLICIT_ENGINE_ARG === "claude"
-								? "claude"
-								: EXPLICIT_ENGINE_ARG === "pi"
-									? "pi"
-									: (sharedStateStore.getDefaultEngine() ?? "pi");
+				: EXPLICIT_ENGINE_ARG === "pi-acp"
+					? "pi-acp"
+					: EXPLICIT_ENGINE_ARG === "codex"
+						? "codex"
+						: EXPLICIT_ENGINE_ARG === "durable"
+							? "durable"
+							: EXPLICIT_ENGINE_ARG === "keel"
+								? "keel"
+								: EXPLICIT_ENGINE_ARG === "claude"
+									? "claude"
+									: EXPLICIT_ENGINE_ARG === "pi"
+										? "pi"
+										: (sharedStateStore.getDefaultEngine() ?? "pi");
 const clientEngines = new Map<string, EngineId>();
 
 /**
@@ -1977,6 +1979,7 @@ import {
 	AgyAcpDriver,
 	OpenCodeAcpDriver,
 	DshAcpDriver,
+	PiAcpDriver,
 	internalMcpRegistry,
 } from "./universal/index.js";
 import { MultiEngineBroker } from "./multi-engine.js";
@@ -2012,6 +2015,7 @@ let codexServiceInstance: UniversalAgentService | null = null;
 let agyServiceInstance: UniversalAgentService | null = null;
 let opencodeServiceInstance: UniversalAgentService | null = null;
 let dshServiceInstance: UniversalAgentService | null = null;
+let piAcpServiceInstance: UniversalAgentService | null = null;
 
 function getInternalMcpUrl(): string | null {
 	const addr = httpServer.address();
@@ -2063,6 +2067,7 @@ function engineHolders(): EngineHolder[] {
 	add("agy", agyServiceInstance);
 	add("opencode", opencodeServiceInstance);
 	add("dsh", dshServiceInstance);
+	add("pi-acp", piAcpServiceInstance);
 	add("durable", durableServiceInstance);
 	add("keel", keelServiceInstance);
 	return list;
@@ -2121,6 +2126,24 @@ function skillCatalogFor(clientId: string, cwd: string): SkillCatalogEntry[] {
 }
 
 function ensureEngine(engine: EngineId): EngineService {
+	if (engine === "pi-acp") {
+		if (!piAcpServiceInstance) {
+			piAcpServiceInstance = new UniversalAgentService({
+				cwd: CWD,
+				dataDir: DATA_DIR,
+				agentDir: getAgentDir(),
+				stateStore: sharedStateStore,
+				engine: "pi-acp",
+				backgroundTasks,
+				internalMcpUrl: getInternalMcpUrl,
+				driverFactory: (cwd) => new PiAcpDriver(cwd, { agentDir: getAgentDir(), dataDir: DATA_DIR }),
+			});
+			for (let i = 0; i < sharedSocketCount; i++) piAcpServiceInstance.noteSocketOpen();
+			if (sharedQuiesced) piAcpServiceInstance.quiesce();
+			wireEngineHooks?.(piAcpServiceInstance);
+		}
+		return piAcpServiceInstance;
+	}
 	if (engine === "dsh") {
 		if (!dshServiceInstance) {
 			dshServiceInstance = new UniversalAgentService({
@@ -3275,6 +3298,7 @@ pluginMgr.conversationProvider = (opts) => {
 		...(agyServiceInstance ? ([["agy", agyServiceInstance]] as Array<[EngineId, EngineService]>) : []),
 		...(opencodeServiceInstance ? ([["opencode", opencodeServiceInstance]] as Array<[EngineId, EngineService]>) : []),
 		...(dshServiceInstance ? ([["dsh", dshServiceInstance]] as Array<[EngineId, EngineService]>) : []),
+		...(piAcpServiceInstance ? ([["pi-acp", piAcpServiceInstance]] as Array<[EngineId, EngineService]>) : []),
 		...(durableServiceInstance ? ([["durable", durableServiceInstance]] as Array<[EngineId, EngineService]>) : []),
 		...(keelServiceInstance ? ([["keel", keelServiceInstance]] as Array<[EngineId, EngineService]>) : []),
 	];
@@ -3683,17 +3707,19 @@ wss.on("connection", (ws) => {
 					? "opencode"
 					: msg.engine === "dsh"
 						? "dsh"
-						: msg.engine === "codex"
-							? "codex"
-							: msg.engine === "durable"
-								? "durable"
-								: msg.engine === "keel"
-									? "keel"
-									: msg.engine === "claude"
-										? "claude"
-										: msg.engine === "pi"
-											? "pi"
-											: null;
+						: msg.engine === "pi-acp"
+							? "pi-acp"
+							: msg.engine === "codex"
+								? "codex"
+								: msg.engine === "durable"
+									? "durable"
+									: msg.engine === "keel"
+										? "keel"
+										: msg.engine === "claude"
+											? "claude"
+											: msg.engine === "pi"
+												? "pi"
+												: null;
 		if (!targetEngine) {
 			send({
 				type: "notice",
@@ -3824,6 +3850,12 @@ wss.on("connection", (ws) => {
 						"info",
 						"已热切换至 OpenCode 引擎（其他引擎后台会话保持运行，可随时切回）",
 						"Switched to OpenCode engine in-place (other background conversations keep running)",
+					);
+				} else if (targetEngine === "pi-acp") {
+					newCs.emitNotice(
+						"info",
+						"已热切换至 Pi ACP 引擎（独立 pi CLI，其他引擎后台会话保持运行，可随时切回）",
+						"Switched to the Pi ACP engine (standalone pi CLI; other background conversations keep running)",
 					);
 				} else if (targetEngine === "dsh") {
 					newCs.emitNotice(
@@ -4721,7 +4753,7 @@ wss.on("connection", (ws) => {
 				broker = new MultiEngineBroker({
 					clientId: cid,
 					initialEngine: resolveClientEngine(cid),
-					allEngines: ["pi", "keel", "claude", "codex", "agy", "opencode", "dsh", "durable"],
+					allEngines: ["pi", "keel", "claude", "codex", "agy", "opencode", "dsh", "pi-acp", "durable"],
 					ensureEngine,
 					probeEngine: (engine, force) => probeEngine(engine, force, { skipUpdateCheck: true }),
 					send,

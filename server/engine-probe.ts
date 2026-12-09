@@ -8,6 +8,7 @@ import { probeCodex } from "./universal/drivers/codex.js";
 import { probeAgy } from "./universal/drivers/agy.js";
 import { probeOpenCode } from "./universal/drivers/opencode-acp-driver.js";
 import { probeDsh } from "./universal/drivers/dsh-acp-driver.js";
+import { probePiAcp } from "./universal/drivers/pi-acp-driver.js";
 import {
 	compareVersions,
 	defaultFetcher,
@@ -202,6 +203,15 @@ export async function probeEngine(
 			installed: probe.available,
 			version: probe.version,
 			packageName: ENGINE_PACKAGES.opencode.packageName,
+		};
+	} else if (id === "pi-acp") {
+		// 适配器（pi-acp）+ 它背后的 pi CLI：两个都齐才算可用。
+		const probe = await probePiAcp({});
+		result = {
+			id: "pi-acp",
+			installed: probe.available,
+			version: probe.version,
+			packageName: ENGINE_PACKAGES["pi-acp"].packageName,
 		};
 	} else if (id === "dsh") {
 		const probe = await probeDsh(undefined, force);

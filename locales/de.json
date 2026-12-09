@@ -191,6 +191,8 @@
 		"settingsEngineHint": "Hot-Switch ohne Neustart: Wechselt diesen Tab sofort, während Hintergrundsitzungen der anderen Engine weiterlaufen; mehrere Tabs können gleichzeitig pi und DSH ausführen.",
 		"settingsEnginePiTitle": "PI",
 		"settingsEnginePiDesc": "Volles Plugin-Ökosystem, Erweiterungen & Skills, Lazy-Tool-Loading, Genehmigungsregeln, Goal Mode 2.0 & Subagenten",
+		"settingsEnginePiAcpTitle": "Pi ACP",
+		"settingsEnginePiAcpDesc": "Standalone pi ACP engine: runs the real pi CLI through the pi-acp adapter, independent of the built-in pi engine; MCP servers come from the same mcp.json and are connected by pi itself",
 		"settingsEngineDshTitle": "DSH",
 		"settingsEngineDshDesc": "Leichtgewichtige Coding-Schleife, Hashline-Patch-Engine, Agent-Presets & 3-stufige Berechtigungen, angetrieben vom universellen Basis-Adapter",
 		"settingsEngineClaudeTitle": "CLAUDE",

@@ -163,6 +163,7 @@ describe("MultiEngineBroker", () => {
 			dsh: makeMockService("dsh"),
 			durable: makeMockService("durable"),
 			keel: makeMockService("keel"),
+			"pi-acp": makeMockService("pi-acp"),
 		};
 
 		let inFlightProbes = 0;

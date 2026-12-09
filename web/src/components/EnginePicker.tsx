@@ -10,6 +10,7 @@ export interface EngineMeta {
 	id: string;
 	titleKey:
 		| "settingsEnginePiTitle"
+		| "settingsEnginePiAcpTitle"
 		| "settingsEngineKeelTitle"
 		| "settingsEngineDshTitle"
 		| "settingsEngineClaudeTitle"
@@ -21,6 +22,7 @@ export interface EngineMeta {
 	tagKey: "engineTagFull" | "engineTagFast" | "engineTagUniversal" | "engineTagDurable";
 	descKey:
 		| "settingsEnginePiDesc"
+		| "settingsEnginePiAcpDesc"
 		| "settingsEngineKeelDesc"
 		| "settingsEngineDshDesc"
 		| "settingsEngineClaudeDesc"
@@ -41,6 +43,14 @@ const ENGINE_UI_META: Array<Omit<EngineMeta, "id" | "packageName" | "installComm
 		badge: "PI",
 		tagKey: "engineTagFull",
 		descKey: "settingsEnginePiDesc",
+		colorClass: "engine-pi",
+	},
+	{
+		id: "pi-acp",
+		titleKey: "settingsEnginePiAcpTitle",
+		badge: "PI-ACP",
+		tagKey: "engineTagUniversal",
+		descKey: "settingsEnginePiAcpDesc",
 		colorClass: "engine-pi",
 	},
 	{

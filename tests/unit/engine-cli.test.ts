@@ -101,7 +101,7 @@ describe("shared engine CLI discovery", () => {
 	it("uses own catalog keys rather than prototype properties", () => {
 		for (const value of ["toString", "__proto__", "unknown", null]) expect(isBuiltinEngineId(value)).toBe(false);
 		// 能从 npm 装的才是 builtin 引擎：agy 只有官方安装器，keel 是仓库自带（都没有 npm 包）。
-		const npmEngines = new Set(["pi", "claude", "codex", "opencode", "dsh", "durable"]);
+		const npmEngines = new Set(["pi", "claude", "codex", "opencode", "dsh", "pi-acp", "durable"]);
 		for (const value of Object.keys(ENGINE_CATALOG)) {
 			expect(isNativeCliEngineId(value)).toBe(true);
 			expect(isBuiltinEngineId(value)).toBe(npmEngines.has(value));

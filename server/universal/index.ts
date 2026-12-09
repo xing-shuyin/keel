@@ -21,6 +21,13 @@ export { CodexAcpDriver, hasCodexAcpAdapter, type CodexAcpDriverOptions } from "
 export { probeAgy, type AgyDriverOptions } from "./drivers/agy.js";
 export { AgyAcpDriver } from "./drivers/agy-acp-driver.js";
 export {
+	PiAcpDriver,
+	parsePiListModelsOutput,
+	probePiAcp,
+	hasPiAcpAdapter,
+	type PiAcpDriverOptions,
+} from "./drivers/pi-acp-driver.js";
+export {
 	OpenCodeAcpDriver,
 	probeOpenCode,
 	parseOpenCodeModelsOutput,

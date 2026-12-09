@@ -191,6 +191,8 @@
 		"settingsEngineHint": "支援零重新啟動秒級熱切換：切換後本分頁立即接入目標引擎，原引擎背景執行中的對話不會中斷；也可開啟多個瀏覽器分頁同時分別進行 pi 與 DSH 對話。",
 		"settingsEnginePiTitle": "PI",
 		"settingsEnginePiDesc": "完整外掛生態、擴充套件與技能、工具延遲載入、核准門禁、目標模式 2.0 與子代理",
+		"settingsEnginePiAcpTitle": "Pi ACP",
+		"settingsEnginePiAcpDesc": "独立 pi ACP 引擎：跑真的 pi CLI（经 pi-acp 适配器桥成 ACP），与内置 pi 引擎互不影响；MCP 读同一份 mcp.json，由 pi 自己連線",
 		"settingsEngineDshTitle": "DSH",
 		"settingsEngineDshDesc": "輕量級程式碼編輯迴圈、hashline 修補檔引擎、Agent 預設集與三檔權限控制，基於通用底座驅動",
 		"settingsEngineClaudeTitle": "CLAUDE",

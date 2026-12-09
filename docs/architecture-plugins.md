@@ -352,6 +352,8 @@ HTTP MCP 卡片的 OAuth 登录通过 `mcp_oauth_start {reqId,name,scope}` 发�
 
 ## MCP 工具桥（server/mcp-bridge.ts）
 
+> 外部引擎（claude / codex / agy / opencode / dsh）由 `server/universal/engine-mcp.ts` 把这里的服务器翻成各自的 `--mcp-config` / ACP `mcpServers`；独立引擎 `pi-acp` 则**不收 ACP `mcpServers`**（`pi-acp` 适配器不支持），由 pi 内置 MCP 扩展读同一份 `mcp.json` 自己连 —— 见 [`architecture-pi-acp-engine.md`](architecture-pi-acp-engine.md#mcp靠-pi-自己的-mcpjson不走-acp)。
+
 **项目归属**：Bridge 与监视器按项目隔离，连接及回收边界见上文「MCP 项目运行时」。管理操作在 await 前捕获项目目录，避免管理页读写 B 的配置却重载 A 的实例。
 
 **配置与状态**：项目同名配置覆盖全局配置，全局列表行标记 `overriddenBy`，不借用项目实例的工具与运行状态。新配置启动失败而保留旧实例时，状态带 `usingPreviousConfig` 和错误详情，管理页显示失败原因。参数编辑保留字符串数组的边界（包括空参数、空格和反斜线）；未编辑的 `protocolVersion` 等配置字段随保存保留。启用开关与实际运行状态分别展示。

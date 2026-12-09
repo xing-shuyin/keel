@@ -191,6 +191,8 @@
 		"settingsEngineHint": "Troca a quente sem reiniciar: alterna esta aba imediatamente mantendo as sessões em segundo plano do outro motor ativas; você também pode abrir várias abas para usar pi e DSH simultaneamente.",
 		"settingsEnginePiTitle": "PI",
 		"settingsEnginePiDesc": "Ecossistema completo de plugins, extensões e skills, carregamento lento de ferramentas, regras de aprovação, Modo Meta 2.0 e subagentes",
+		"settingsEnginePiAcpTitle": "Pi ACP",
+		"settingsEnginePiAcpDesc": "Standalone pi ACP engine: runs the real pi CLI through the pi-acp adapter, independent of the built-in pi engine; MCP servers come from the same mcp.json and are connected by pi itself",
 		"settingsEngineDshTitle": "DSH",
 		"settingsEngineDshDesc": "Ciclo leve de codificação, motor de patch hashline, predefinições de agente e permissões em 3 níveis, orientado pela base universal",
 		"settingsEngineClaudeTitle": "CLAUDE",

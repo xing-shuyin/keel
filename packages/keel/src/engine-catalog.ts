@@ -10,6 +10,22 @@ export const ENGINE_CATALOG = {
 		cliModelArgs: "provider-model",
 		cliRequiresArgs: false,
 	},
+	/**
+	 * 独立的 pi ACP 引擎：跑的是真的 `pi` CLI（经第三方适配器 `pi-acp` 桥成 ACP），
+	 * 与内置 `pi` 引擎（宿主内 SDK）互不影响。`cliCommand: null` —— 它不是一个给用户直接开的
+	 * 原生 CLI（`pi` 自己已经在列表里了），`pi-acp` 只是适配器。
+	 */
+	"pi-acp": {
+		id: "pi-acp",
+		name: "Pi ACP",
+		packageName: "pi-acp",
+		cliPackageName: null,
+		acpPackageName: "pi-acp",
+		installCommand: "npm i -g pi-acp",
+		cliCommand: null,
+		cliModelArgs: null,
+		cliRequiresArgs: false,
+	},
 	claude: {
 		id: "claude",
 		name: "Claude Code",
