@@ -352,6 +352,8 @@ HTTP MCP 卡片的 OAuth 登录通过 `mcp_oauth_start {reqId,name,scope}` 发�
 
 ## MCP 工具桥（server/mcp-bridge.ts）
 
+**会话里靠谁把工具交出去（内置扩展，issue #1133）**：MCP 工具的 `exposure` 语义（默认 `codemode` / `deferred` / `direct` / `hidden`）由 **pi 自己的内置扩展**提供。pi 1.8 起 `codemode`、`tool-search`、`mcp` 都是内置扩展，只有 CLI 的 `main` 会把它们放进 `resourceLoaderOptions.extensionFactories`；宿主只传提示词扩展时，会话里根本没有 `codemode` 与 `tool_search`，默认 `codemode` 暴露的 MCP 工具于是**一个都调不到**（模型看得见服务器连上了，却没有任何调用路径）。清单的**唯一来源**是 `packages/keel/src/adapters/sdk/pi-builtin-extensions.ts`★：直接从 pi 自己的 `dist/extensions/index.js: builtInExtensions` 读，宿主只决定「谁不许加载」；`packages/keel/src/adapters/sdk/session-opener.ts` 在每次建会话时装配，`server/sdk-builtin-extensions.ts` 只是同一份清单的库存投影（`hidden` + 只读，不再另抄一张表）。**`mcp` 内置扩展被显式拦下**（`PI_HOST_OWNED_BUILTIN_EXTENSIONS` → `disabledBuiltinExtensions`，settings 的 `+builtin:mcp` 也拉不回来）：连接层只有一个，就是本仓库的桥；放 pi 的扩展进来会重复连同一批服务器并抢注同名 `mcp__<server>__<tool>`。守卫：`tests/unit/pi-builtin-extensions.test.ts`（清单同源 + 真建会话里有 codemode/tool_search、没有 mcp 资源工具）、`tests/unit/tool-registration.test.ts`（挂载点清单里登记了那个文件）。
+
 **项目归属**：Bridge 与监视器按项目隔离，连接及回收边界见上文「MCP 项目运行时」。管理操作在 await 前捕获项目目录，避免管理页读写 B 的配置却重载 A 的实例。
 
 **配置与状态**：项目同名配置覆盖全局配置，全局列表行标记 `overriddenBy`，不借用项目实例的工具与运行状态。新配置启动失败而保留旧实例时，状态带 `usingPreviousConfig` 和错误详情，管理页显示失败原因。参数编辑保留字符串数组的边界（包括空参数、空格和反斜线）；未编辑的 `protocolVersion` 等配置字段随保存保留。启用开关与实际运行状态分别展示。
