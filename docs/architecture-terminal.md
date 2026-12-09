@@ -100,6 +100,20 @@
 - **统一列表推送与路由**：服务端 `pushTerminals()` 自动合并用户终端与当前对话的 Agent 终端；`handleTerminalMessage` 对输入（`terminal_input`）、大小调整（`terminal_resize`）、关闭（`terminal_kill`）、重命名（`rename_terminal`）通过 `findTerminalManager` 全局索引匹配目标终端，跨对话操作无缝直达。
 - **所有 spawn 路径统一准入**：`terminal_create`（浏览器/agent）与 `run_command`（命令列表）共用 `validateId`（字母/数字/.-_:/≤80 字符）+ `ensureSpawnAllowed`（新 live PTY 需低于 `MAX_TERMINALS`；已在运行的同名终端原地重启不占新名额；**history 里的已退出终端不保留名额**——满员时重跑已退出终端同样拒绝，堵住"唯一 ID 无限生成 PTY"的洞）；失败统一走 `fail()`（notice + 终端内红色报错 + terminal_exit）。
 
+## 一条终端 = 一个 Scope：拆解只有一条路
+
+`server/terminals.ts` 里一条终端的资源有六样：pty 的 `onData`/`onExit` 订阅、输出微批的 `flushTimer`、agent 静默的 `idleTimer`、`watchOutput` 的观察者、`waitForOutput` 的等待者、native-cli 的 cleanup 栈。它们全登记在 `entry.scope`（`packages/keel/src/scope.ts`，`scopeFor()` 懒建），**收尾只调一次** `teardownEntry(entry, "exit" | "retire" | "shutdown")` = `scope.dispose(reason)`；`scope` 按「停表 → 冲缓冲 → native-cli 清理 → 通知观察者终态 → 杀进程 → 退订 pty」的顺序逆序回滚。
+
+改之前这套「收掉什么」被手写了三遍（`exit()` / `retireTaskEntry()` / `killAll()` 的 persistent 分支），三份已经漂了：`killAll()` 的常驻分支不唤醒 `waitForOutput` 等待者、`exit()` 同样不唤醒，两条路都没退订 pty 订阅（`pty.onData`/`pty.onExit` 的返回值以前直接被丢掉）。现在资源登记只写一处，收尾入口只剩「结束它」+ 记账（`terms`/`history` 的搬迁属于管理器状态，不进 scope）。
+
+守卫：`tests/unit/terminal-scope-residue.test.ts`
+
+- 行为：`kill` / `killAll({shutdown})` 之后 `list()` 为空、`vi.getTimerCount()===0`、watch 收到 `null`、等待者被唤醒、pty 订阅 `dispose` 计数为 2；重复 `kill` 幂等（不再杀进程、不再发 `terminal_exit`）。
+- 形状：`scope.dispose(` 全文只有一个调用点（`teardownEntry`）；`exit` / `retireTaskEntry` / `killAll` 的方法体里不许再出现 `killNative`/`cleanupNativeCli`/`disarmIdleWatch`/`pty.kill`——以后想在收尾里补一句手写清理，测试会红。
+- 例外：`exit()` 保留一次显式 `flushPending()`，那是**输出顺序**（缓冲要先于 `[pi-term-exit]` 标记落地），不是清理清单；teardown 里还会再冲一次，幂等。
+
+前端 `web/src/terminal-bridge.ts` 已经是「`register()` 返回 unregister + `reconcile()`/`clear()` 单点回收」，没有第二份清单，故不引入 scope。
+
 ## terminal_key 按键编码
 
 `encodeTerminalKey(key, modifiers)` 是纯函数（导出，字节级断言在 terminal-smoke-test.mjs）：命名键按名称路由，Ctrl/Alt 组合绝不回退成"Ctrl+首字母"——Ctrl+ArrowUp=`ESC[1;5A`（非 Ctrl+A）、Ctrl+Enter=`ESC[13;5u`（非 Ctrl+E）；方向键/F1–F4/Home/End 带修饰符时用 xterm 修饰序列 `ESC[1;<m>X`，其余命名键用 CSI-u `ESC[<code>;<m>u`，普通字符 Ctrl 映射 A–Z→0x01–0x1A、Shift 大写、Alt 前缀 ESC。

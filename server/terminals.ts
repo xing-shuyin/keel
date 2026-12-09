@@ -33,6 +33,7 @@ import {
 	saveCommandsFile as keelSaveCommandsFile,
 } from "../packages/keel/src/commands-file.js";
 import { isInsideRoots, realPathOrNearest } from "../packages/keel/src/path-boundary.js";
+import { Scope } from "../packages/keel/src/scope.js";
 import { armDelay } from "./plugin-schedule.js";
 import {
 	getGlobalRemoteSshService,
@@ -114,6 +115,11 @@ interface TermEntry {
 	used: boolean;
 	locale?: string;
 	agentPendingLine: string;
+	/**
+	 * 这条终端的资源作用域：pty 订阅、两个定时器、watch/waiter、native-cli 清理全挂在它上面。
+	 * 拆解只走 `teardownEntry()`（= `scope.dispose(reason)`），不再由 exit/retire/killAll 各写一遍。
+	 */
+	scope?: Scope;
 	/** 本地 ConPTY：启动期的 DA1 由服务端自己回（一问一答），界面拿不到这条查询。 */
 	conptyHandshake?: boolean;
 	conptyHandshakePending?: string;
@@ -1472,25 +1478,36 @@ export class TerminalManager {
 			conptyHandshake: conptyHandshake || undefined,
 		};
 		this.terms.set(id, entry);
-		pty.onData((data) => {
-			if (this.terms.get(id) !== entry || entry.retired) return;
-			if (entry.conptyHandshake === false) {
-				const step = splitConptyDa1(entry.conptyHandshakePending ?? "", data);
-				entry.conptyHandshakePending = step.pending;
-				data = step.pass;
-				if (step.reply) {
-					entry.conptyHandshake = true;
-					entry.conptyHandshakePending = undefined;
-					try {
-						pty.write(step.reply);
-					} catch {}
+		const ptySubs: { dispose: () => void }[] = [];
+		ptySubs.push(
+			pty.onData((data) => {
+				if (this.terms.get(id) !== entry || entry.retired) return;
+				if (entry.conptyHandshake === false) {
+					const step = splitConptyDa1(entry.conptyHandshakePending ?? "", data);
+					entry.conptyHandshakePending = step.pending;
+					data = step.pass;
+					if (step.reply) {
+						entry.conptyHandshake = true;
+						entry.conptyHandshakePending = undefined;
+						try {
+							pty.write(step.reply);
+						} catch {}
+					}
+					if (!data) return;
 				}
-				if (!data) return;
-			}
-			this.appendOutput(entry, data);
-			if (entry.nativeCli) this.reportNativeCliActivity(id, entry);
-			this.queueOut(entry, data);
-		});
+				this.appendOutput(entry, data);
+				if (entry.nativeCli) this.reportNativeCliActivity(id, entry);
+				this.queueOut(entry, data);
+			}),
+		);
+		ptySubs.push(
+			pty.onExit(({ exitCode }) => {
+				if (this.terms.get(id) !== entry || entry.retired) return;
+				if (entry.nativeCliRun?.persistent) this.detachNativeCli(id);
+				else this.exit(id, exitCode);
+			}),
+		);
+		this.scopeFor(entry, ptySubs);
 		if (conptyHandshake) {
 			// ConPTY 没发 DA1（旧版 conhost / DLL 回退）：不能把后续的真实查询一直当握手扣住。
 			const timer = setTimeout(() => {
@@ -1504,11 +1521,6 @@ export class TerminalManager {
 			}, CONPTY_HANDSHAKE_TIMEOUT_MS);
 			timer.unref?.();
 		}
-		pty.onExit(({ exitCode }) => {
-			if (this.terms.get(id) !== entry || entry.retired) return;
-			if (entry.nativeCliRun?.persistent) this.detachNativeCli(id);
-			else this.exit(id, exitCode);
-		});
 	}
 
 	noteAgentActivity(id: string): void {
@@ -1937,19 +1949,16 @@ export class TerminalManager {
 	private exit(id: string, exitCode: number): void {
 		const entry = this.terms.get(id);
 		if (!entry || entry.exited) return;
-		this.disarmIdleWatch(entry);
+		// 先把缓冲冲出去，退出标记才会落在最后一行（teardown 里还会再冲一次，幂等）。
 		this.flushPending(entry);
 		const marker = `\r\n[pi-term-exit:${exitCode}]\r\n`;
 		this.appendOutput(entry, marker);
 		this.emit({ type: "terminal_output", terminalId: id, data: marker });
 		entry.exited = true;
 		entry.exitCode = exitCode;
-		this.cleanupNativeCli(entry);
-		const pendingWatches = entry.watches;
-		entry.watches = [];
-		for (const w of pendingWatches) w.cb(null);
+		// 自然退出和被杀是同一件事的资源收尾，只是 reason 不同。
+		this.teardownEntry(entry, "exit");
 		this.terms.delete(id);
-		this.killNative(entry);
 		while (this.history.size >= MAX_TERMINAL_HISTORY) {
 			const oldest = this.history.keys().next().value;
 			if (typeof oldest !== "string") break;
@@ -1994,6 +2003,51 @@ export class TerminalManager {
 		void Promise.allSettled(cleanups.map((cleanup) => Promise.resolve().then(cleanup)));
 	}
 
+	/**
+	 * 一条终端的**唯一拆解出口**：`scope.dispose(reason)`。
+	 *
+	 * 以前 exit / retireTaskEntry / killAll 各手写一遍「要收掉什么」，三份清单已经漂了
+	 * （killAll 漏唤等待者、exit 同样漏，两条路都没退订 pty 订阅）。现在「收掉什么」只在
+	 * `scopeFor()` 里登记一次，这里只剩「结束它」。
+	 */
+	private teardownEntry(entry: TermEntry, reason: "exit" | "retire" | "shutdown"): void {
+		this.scopeFor(entry).dispose(reason);
+	}
+
+	/** 懒建：测试里直接塞进 `terms` 的假 entry 也走同一份清理清单，没有第二套实现。 */
+	private scopeFor(entry: TermEntry, ptySubs: { dispose: () => void }[] = []): Scope {
+		if (entry.scope) return entry.scope;
+		const scope = new Scope(undefined, `terminal:${entry.id}`);
+		entry.scope = scope;
+		// 逆序回滚：后登记的先生效，所以这里按「期望执行顺序」倒着登记。
+		// 期望顺序 = 停表 → 冲缓冲 → native-cli 清理 → 通知观察者终态 → 杀进程 → 退订 pty。
+		scope.effect(() => () => {
+			for (const sub of ptySubs) sub.dispose();
+		});
+		scope.effect(() => () => this.killNative(entry, scope.disposeReason === "shutdown"));
+		scope.effect(() => () => {
+			entry.sentinelPending = false;
+			const watches = entry.watches;
+			entry.watches = [];
+			for (const wake of [...entry.waiters]) wake();
+			entry.waiters.clear();
+			for (const watch of watches) watch.cb(null);
+		});
+		scope.effect(() => () => this.cleanupNativeCli(entry));
+		scope.effect(() => () => this.flushPending(entry));
+		scope.effect(() => () => {
+			if (entry.flushTimer) {
+				clearTimeout(entry.flushTimer);
+				entry.flushTimer = null;
+			}
+			if (entry.idleTimer) {
+				clearTimeout(entry.idleTimer);
+				entry.idleTimer = null;
+			}
+		});
+		return scope;
+	}
+
 	private retireTaskEntry(entry: TermEntry, shutdown = false): void {
 		if (entry.retired) return;
 		entry.retired = true;
@@ -2001,16 +2055,7 @@ export class TerminalManager {
 			entry.nativeCliRun.stopping = true;
 			if (!entry.nativeCliRun.persistent) this.releaseNativeCliRun(entry.id, entry.nativeCliRun);
 		}
-		this.cleanupNativeCli(entry);
-		this.disarmIdleWatch(entry);
-		this.flushPending(entry);
-		this.killNative(entry, shutdown);
-		entry.sentinelPending = false;
-		const watches = entry.watches;
-		entry.watches = [];
-		for (const wake of entry.waiters) wake();
-		entry.waiters.clear();
-		for (const watch of watches) watch.cb(null);
+		this.teardownEntry(entry, shutdown ? "shutdown" : "retire");
 	}
 
 	kill(id: string): void {
@@ -2102,10 +2147,7 @@ export class TerminalManager {
 						})
 						.finally(() => this.releaseNativeCliRun(entry.id, run));
 				entry.retired = true;
-				entry.nativeCliLifetime?.abort();
-				this.disarmIdleWatch(entry);
-				this.flushPending(entry);
-				this.killNative(entry, shutdown);
+				this.teardownEntry(entry, shutdown ? "shutdown" : "retire");
 			} else {
 				this.retireTaskEntry(entry, shutdown);
 				if (run) this.releaseNativeCliRun(entry.id, run);
