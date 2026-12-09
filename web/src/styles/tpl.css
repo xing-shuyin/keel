@@ -62,7 +62,7 @@
 	flex-direction: column;
 	gap: 2px;
 	padding: 12px 8px 16px;
-	background: rgba(0, 0, 0, 0.22);
+	background: var(--bg-elev2);
 	border-right: 1px solid var(--border-soft);
 	overflow-y: auto;
 }
