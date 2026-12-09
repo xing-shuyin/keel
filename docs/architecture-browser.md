@@ -98,6 +98,17 @@ Agent 服务 → 页面已有 WebSocket → page_request
 
 此模式要求承载 Agent 网页的连接在线；它不自动提供无人值守或跨设备执行。也不自动读取系统 Chrome 的标签及登录态。
 
+## 服务端无头兜底（`server/headless-browser.ts`）
+
+没有任何在线桌面端 / 浏览器连接时（典型场景：`scheduler:` 后台任务调 `browser_page`），服务端直接拉起本机 Chrome / Edge / Chromium，用原生 CDP 通信。**生命周期 = 一个 `Scope`**：
+
+- 进程、每标签的 CDP 会话、临时 profile 目录（`mkdtemp`）、空闲计时器全部登记在 `runtime()` 返回的 scope 上；收尾只有 `close()` → `scope.dispose("close")` 一条路，逆序执行「停表 → 关 CDP 会话 → 停进程并删 profile」。重复 `close()` 幂等（等同一份 `stopPromise`）。
+- **空闲计时按活动续期**，不是按启动时刻。以前只在启动时 arm 一次 5 分钟计时器：连续用一个超过 5 分钟的页面会被空闲关闭从中间掐掉。现在每次 `handle()` 进出都 `touch()`；还有调用在飞（`inflight > 0`）时不排关闭。
+- 空闲关闭不是「退休」：下一次调用懒建一个新 scope、重新拉起并换一个新 profile 目录。
+- 隐藏的定时器不再漏：启动期的 15 秒超时计时器、`stderr` 与 `exit`/`error` 监听都登记在 scope 上，关掉时一并清掉并让等待中的调用立刻失败（不会挂到 15 秒）。
+
+守卫：`tests/unit/headless-browser-scope.test.ts`（注入假 spawn / http / socket 跑完整生命周期）——用着不关、停手 5 分钟才关；在飞期间不关；`close()` 幂等且定时器归零、profile 目录删除、子进程只停一次；关掉后仍能懒启动。
+
 ## 权限与数据
 
 每次 IPC 都检查 mainFrame、当前 URL 和角色，不仅在 preload 初始化时检查：

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnChild, type SpawnedChild } from "./spawn-child.js";
 import type { PageCallRequest, PageCallResult } from "../packages/keel/src/contracts/page.js";
+import { Scope } from "../packages/keel/src/scope.js";
 
 const IDLE_CLOSE_MS = 5 * 60_000;
 const LAUNCH_TIMEOUT_MS = 15_000;
@@ -44,18 +45,18 @@ function findLocalChromiumExecutable(): string | undefined {
 }
 
 class CdpSession {
-	private ws: WebSocket;
+	private ws: HeadlessSocket;
 	private seq = 0;
 	private readonly pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
 	private readonly opened: Promise<void>;
 
-	constructor(wsUrl: string) {
-		this.ws = new WebSocket(wsUrl);
+	constructor(wsUrl: string, createSocket: (url: string) => HeadlessSocket) {
+		this.ws = createSocket(wsUrl);
 		this.opened = new Promise<void>((resolve, reject) => {
 			this.ws.addEventListener("open", () => resolve(), { once: true });
 			this.ws.addEventListener("error", () => reject(new Error("CDP WebSocket connection failed")), { once: true });
 		});
-		this.ws.addEventListener("message", (ev) => {
+		this.ws.addEventListener("message", (ev: { data?: unknown }) => {
 			try {
 				const data = JSON.parse(String(ev.data)) as { id?: number; result?: unknown; error?: { message?: string } };
 				if (typeof data.id !== "number") return;
@@ -101,10 +102,33 @@ class CdpSession {
 	}
 }
 
+/** 一颗 CDP 连接的最小面（真实实现是浏览器的 `WebSocket`；测试用假的）。 */
+export interface HeadlessSocket {
+	addEventListener(
+		type: "open" | "error" | "message" | "close",
+		fn: (ev: { data?: unknown }) => void,
+		opts?: { once?: boolean },
+	): void;
+	send(data: string): void;
+	close(): void;
+}
+
+/** 依赖接缝：默认全是真实实现；测试注入假的 spawn / http / socket，就能跑完整个生命周期。 */
+export interface HeadlessBrowserDeps {
+	spawn?: typeof spawnChild;
+	http?: (url: string, init?: { method?: string }) => Promise<{ ok: boolean; json: () => Promise<unknown> }>;
+	socket?: (url: string) => HeadlessSocket;
+}
+
 /**
  * 零依赖服务端无头浏览器兜底（直接拉起本机 Chrome / Edge / Chromium 并通过原生 CDP 通信）：
  * 当后台任务（如 `scheduler:`）调用 `browser_page` 且当前没有任何在线桌面端/浏览器连接时启用，
  * 按需懒启动，空闲 5 分钟自动关闭。
+ *
+ * 生命周期 = 一个 `Scope`：进程、CDP 会话、临时 profile 目录、空闲计时器都登记在它上面，
+ * 收尾只有 `close()` → `scope.dispose("close")` 一条路；下一次调用再懒建一个新 scope（这就是
+ * 「空闲关掉、下次自动拉起」）。空闲计时按**活动**续期，而不是按启动时刻——以前只在启动时 arm 一次，
+ * 于是连续用一个超过 5 分钟的页面会被空闲关闭从中间掐掉。
  */
 export class HeadlessBrowserFallback {
 	private proc: SpawnedChild | null = null;
@@ -113,25 +137,102 @@ export class HeadlessBrowserFallback {
 	private launchPromise: Promise<number> | null = null;
 	private activeTargetId = "";
 	private readonly sessions = new Map<string, CdpSession>();
+	/** 正在执行的调用数：还有人在飞时不许因空闲关闭（否则会把正在用的页面从中间掐掉）。 */
+	private inflight = 0;
 	private idleTimer: ReturnType<typeof setTimeout> | null = null;
 	private executableUsed = "";
+	/** 本次运行期的资源作用域；空闲关闭 = dispose，下一次调用再懒建一个。 */
+	private scope: Scope | null = null;
+	private stopPromise: Promise<void> | null = null;
 
-	private armIdleClose(): void {
-		if (this.idleTimer) clearTimeout(this.idleTimer);
+	constructor(private readonly deps: HeadlessBrowserDeps = {}) {}
+
+	private startChild(cmd: string, args: string[]): SpawnedChild {
+		return (this.deps.spawn ?? spawnChild)({ cmd, args, stdio: ["ignore", "ignore", "pipe"] });
+	}
+
+	private http(url: string, init?: { method?: string }) {
+		return (this.deps.http ?? fetch)(url, init);
+	}
+
+	private socket(url: string): HeadlessSocket {
+		return this.deps.socket ? this.deps.socket(url) : (new WebSocket(url) as unknown as HeadlessSocket);
+	}
+
+	/**
+	 * 取本次运行期的 scope（已关闭就新开一个）。
+	 *
+	 * 期望的执行顺序 = 停表 → 关 CDP 会话 → 停进程并删临时 profile。scope 是**逆序**回滚，
+	 * 所以这里按倒序登记。
+	 */
+	private runtime(): Scope {
+		if (this.scope && !this.scope.disposed) return this.scope;
+		const scope = new Scope(undefined, "headless-browser");
+		this.scope = scope;
+		this.stopPromise = null;
+		scope.effect(() => () => {
+			const spawned = this.proc;
+			const dir = this.userDataDir;
+			this.proc = null;
+			this.port = 0;
+			this.activeTargetId = "";
+			this.userDataDir = "";
+			this.stopPromise = (async () => {
+				if (spawned) await spawned.stop().catch(() => {});
+				if (dir) {
+					try {
+						rmSync(dir, { recursive: true, force: true });
+					} catch {}
+				}
+			})();
+		});
+		scope.effect(() => () => {
+			for (const session of this.sessions.values()) session.close();
+			this.sessions.clear();
+		});
+		scope.effect(() => () => {
+			if (this.idleTimer) {
+				clearTimeout(this.idleTimer);
+				this.idleTimer = null;
+			}
+		});
+		return scope;
+	}
+
+	/** 每次活动续期；还有调用在飞时不排关闭。 */
+	private touch(): void {
+		const scope = this.scope;
+		if (!scope || scope.disposed) return;
+		if (this.idleTimer) {
+			clearTimeout(this.idleTimer);
+			this.idleTimer = null;
+		}
+		if (this.inflight > 0) return;
 		this.idleTimer = setTimeout(() => {
+			this.idleTimer = null;
 			void this.close();
 		}, IDLE_CLOSE_MS);
 		this.idleTimer.unref?.();
 	}
 
 	private async ensureLaunched(): Promise<number> {
+		if (this.scope?.disposed) this.scope = null;
+		const scope = this.runtime();
 		if (this.proc && !this.proc.child.killed && this.port > 0) {
-			this.armIdleClose();
+			this.touch();
 			return this.port;
 		}
 		if (this.launchPromise) return this.launchPromise;
 
-		this.launchPromise = new Promise<number>((resolve, reject) => {
+		this.launchPromise = this.launch(scope).finally(() => {
+			this.launchPromise = null;
+		});
+
+		return this.launchPromise;
+	}
+
+	private launch(scope: Scope): Promise<number> {
+		return new Promise<number>((resolve, reject) => {
 			const executable = findLocalChromiumExecutable();
 			if (!executable) {
 				reject(new Error("未在本机找到 Chrome / Edge / Chromium 可执行文件，且当前没有在线桌面端连接"));
@@ -151,7 +252,7 @@ export class HeadlessBrowserFallback {
 				`--user-data-dir=${dir}`,
 				"about:blank",
 			];
-			const spawned = spawnChild({ cmd: executable, args, stdio: ["ignore", "ignore", "pipe"] });
+			const spawned = this.startChild(executable, args);
 			this.proc = spawned;
 			const child = spawned.child;
 			let settled = false;
@@ -161,54 +262,62 @@ export class HeadlessBrowserFallback {
 				void this.close();
 				reject(new Error("启动本机无头浏览器超时"));
 			}, LAUNCH_TIMEOUT_MS);
+			// 启动期也在 scope 里：关掉时不留一个还在等 15 秒的计时器，也不让调用方无限等。
+			scope.effect(() => () => {
+				clearTimeout(timer);
+				if (settled) return;
+				settled = true;
+				reject(new Error("无头浏览器已关闭"));
+			});
 
-			child.stderr?.on("data", (chunk: Buffer) => {
+			const onData = (chunk: Buffer) => {
 				if (settled) return;
 				const m = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//.exec(chunk.toString("utf8"));
 				if (!m) return;
 				settled = true;
-				clearTimeout(timer);
 				this.port = Number(m[1]);
-				this.armIdleClose();
+				this.touch();
 				resolve(this.port);
-			});
+			};
+			child.stderr?.on("data", onData);
 
-			child.once("error", (err) => {
+			const onError = (err: Error) => {
 				if (settled) return;
 				settled = true;
-				clearTimeout(timer);
 				void this.close();
 				reject(err);
-			});
+			};
+			child.once("error", onError);
 
-			child.once("exit", () => {
+			const onExit = () => {
 				if (!settled) {
 					settled = true;
-					clearTimeout(timer);
 					reject(new Error("本机无头浏览器启动后立即退出"));
 				}
 				this.proc = null;
 				this.port = 0;
+			};
+			child.once("exit", onExit);
+			scope.effect(() => () => {
+				child.stderr?.off?.("data", onData);
+				child.off?.("error", onError);
+				child.off?.("exit", onExit);
 			});
-		}).finally(() => {
-			this.launchPromise = null;
 		});
-
-		return this.launchPromise;
 	}
 
 	private async listTargets(): Promise<CdpTarget[]> {
 		const port = await this.ensureLaunched();
-		const res = await fetch(`http://127.0.0.1:${port}/json/list`);
+		const res = await this.http(`http://127.0.0.1:${port}/json/list`);
 		const all = (await res.json()) as CdpTarget[];
 		return all.filter((t) => t.type === "page" && t.webSocketDebuggerUrl);
 	}
 
 	private async createTarget(url = "about:blank"): Promise<CdpTarget> {
 		const port = await this.ensureLaunched();
-		const res = await fetch(`http://127.0.0.1:${port}/json/new?${encodeURIComponent(url)}`, { method: "PUT" });
+		const res = await this.http(`http://127.0.0.1:${port}/json/new?${encodeURIComponent(url)}`, { method: "PUT" });
 		if (res.ok) return (await res.json()) as CdpTarget;
-		const fallback = await fetch(`http://127.0.0.1:${port}/json/new?${encodeURIComponent(url)}`);
+		const fallback = await this.http(`http://127.0.0.1:${port}/json/new?${encodeURIComponent(url)}`);
 		return (await fallback.json()) as CdpTarget;
 	}
 
@@ -225,9 +334,15 @@ export class HeadlessBrowserFallback {
 			(this.activeTargetId ? targets.find((t) => t.id === this.activeTargetId) : undefined) ??
 			targets[0]!;
 		this.activeTargetId = picked.id;
+		// 页面已经不在的会话跟着回收：以前按 targetId 只增不减，旧 WebSocket 一直挂在 map 里。
+		for (const [id, session] of [...this.sessions]) {
+			if (targets.some((t) => t.id === id)) continue;
+			session.close();
+			this.sessions.delete(id);
+		}
 		let cdp = this.sessions.get(picked.id);
 		if (!cdp) {
-			cdp = new CdpSession(picked.webSocketDebuggerUrl!);
+			cdp = new CdpSession(picked.webSocketDebuggerUrl!, (url) => this.socket(url));
 			this.sessions.set(picked.id, cdp);
 		}
 		return { info: picked, cdp };
@@ -246,6 +361,9 @@ export class HeadlessBrowserFallback {
 
 	async handle(req: PageCallRequest, signal: { aborted?: boolean }): Promise<PageCallResult> {
 		if (signal?.aborted) return { ok: false, error: "Page call aborted" };
+		// 一次调用 = 一次租约：在飞期间不排空闲关闭，结束时才重新开始计时。
+		this.inflight++;
+		this.touch();
 		try {
 			const args = (req.args ?? {}) as Record<string, unknown>;
 			const timeout = typeof req.timeoutMs === "number" ? req.timeoutMs : 30_000;
@@ -449,29 +567,22 @@ export class HeadlessBrowserFallback {
 			return { ok: false, error: `无头浏览器不支持操作：${op}` };
 		} catch (err) {
 			return { ok: false, error: err instanceof Error ? err.message : String(err) };
+		} finally {
+			this.inflight--;
+			if (this.inflight === 0) this.touch();
 		}
 	}
 
+	/**
+	 * 收尾的**唯一出口**：`scope.dispose("close")` 负责清定时器、关 CDP 会话、停进程、删临时 profile；
+	 * 这里只等那份异步收尾落地，所以重复调用是幂等的。
+	 */
 	async close(): Promise<void> {
-		if (this.idleTimer) {
-			clearTimeout(this.idleTimer);
-			this.idleTimer = null;
-		}
-		for (const s of this.sessions.values()) s.close();
-		this.sessions.clear();
-		const spawned = this.proc;
-		this.proc = null;
-		this.port = 0;
-		this.activeTargetId = "";
-		if (spawned) {
-			await spawned.stop().catch(() => {});
-		}
-		const dir = this.userDataDir;
-		this.userDataDir = "";
-		if (dir) {
-			try {
-				rmSync(dir, { recursive: true, force: true });
-			} catch {}
-		}
+		const scope = this.scope;
+		this.scope = null;
+		scope?.dispose("close");
+		const stopping = this.stopPromise;
+		this.stopPromise = null;
+		if (stopping) await stopping;
 	}
 }
