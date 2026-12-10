@@ -403,7 +403,9 @@ export class DshAcpDriver extends AcpAgentDriver {
 					await connection.request("session/close", { sessionId: sessionResult.sessionId }, 2_000).catch(() => {});
 				}
 			} finally {
-				connection.close();
+				// `close()` only rejects pending RPCs; it does not terminate the child process.
+				// Model discovery is a short-lived probe, so always stop the full process tree.
+				await connection.stop().catch(() => {});
 			}
 		} catch (err) {
 			probeError = err instanceof Error ? err.message : String(err);
