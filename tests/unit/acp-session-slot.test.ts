@@ -50,6 +50,8 @@ describe("AcpSessionSlot", () => {
 		expect(isLiveAcpSubagent(info("c", "requires_action"))).toBe(true);
 		expect(isLiveAcpSubagent(info("d", "idle"))).toBe(false);
 		expect(isLiveAcpSubagent(info("e", "unknown"))).toBe(false);
+		// `session/load` 里的 running 是历史状态：不算活，否则历史子会话会把连接永久保活。
+		expect(isLiveAcpSubagent({ ...info("f", "running"), replaying: true })).toBe(false);
 
 		const slot = new AcpSessionSlot();
 		slot.beginOpen("fresh");

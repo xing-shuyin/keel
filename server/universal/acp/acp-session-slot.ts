@@ -19,10 +19,14 @@ export type AcpSessionSlotState = "closed" | "opening" | "prompting" | "draining
 /** 当前引擎会话怎么来的：新建 / `session/load` 重放 / `session/resume` 复用。 */
 export type AcpSessionOrigin = "none" | "fresh" | "replayed" | "reused";
 
-export type AcpSessionReleaseReason = "turn-end" | "abort" | "dispose" | "replay-end" | "superseded";
+export type AcpSessionReleaseReason =
+	"turn-end" | "idle-end" | "abort" | "dispose" | "connection-lost" | "replay-end" | "superseded";
 
 /** ACP `subagent_update.state` says the child is still working (or has not reported yet). */
 export function isLiveAcpSubagent(info: AgentSubagentInfo): boolean {
+	// A child announced by `session/load` is history: its `running` state is the state it
+	// had when the transcript was recorded, not something the connection is executing now.
+	if (info.replaying) return false;
 	const state = info.state?.state;
 	return !state || state === "running" || state === "requires_action";
 }

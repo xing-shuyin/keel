@@ -286,6 +286,11 @@ export class UniversalSession implements DispatchSession {
 	private conversations = new Map<string, UniversalConversation>();
 	private readonly conversationDrivers = new Map<string, BaseAgentDriver>();
 	private readonly activeTurns = new Map<string, ActiveUniversalTurn>();
+	/**
+	 * Cards created for native children that outlived their parent turn (ACP drain), by root
+	 * conversation. A forced connection close settles them so they do not look live forever.
+	 */
+	private readonly acpDrainSettlers = new Map<string, Set<() => void>>();
 	private readonly conversationAborts = new Map<string, Promise<void>>();
 	/** `session/load` 重放运行态（在途 / 已试 / 待 wait 的 promise / 抖动定时器）单源在 `acp-subagent-runtime.ts`。 */
 	private readonly acpReplay = createAcpReplayState();
@@ -1584,6 +1589,10 @@ export class UniversalSession implements DispatchSession {
 		startTurnTiming(targetConv);
 		const conv = targetConv;
 		const isCurrent = () => this.activeTurns.get(conv.id) === turn && !this.disposed;
+		// Reachability for native-subagent traffic is **connection-scoped**, not turn-scoped:
+		// a background child may keep running after `finalizeTurn` removed the turn. It only
+		// requires that the conversation (and the host) is still alive.
+		const isReachable = () => !this.disposed && this.conversations.has(conv.id);
 		const now = Date.now();
 
 		try {
@@ -1677,12 +1686,36 @@ export class UniversalSession implements DispatchSession {
 
 			/** Cards for the native children announced in this turn, by child session id. */
 			const rootSubagentCards = new Map<string, AcpSubagentCard>();
+			/**
+			 * Card writes are turn-agnostic: before finalize they join the live assistant
+			 * message; after the turn ended (drain) they land directly in the transcript, so
+			 * a background child's completion still closes its card.
+			 */
+			const appendRootBlock = (block: UiContentBlock): void => {
+				if (turn.streamingMessage) {
+					turn.streamingMessage.content.push(block);
+					return;
+				}
+				conv.messages.push({
+					id: `a-${Date.now()}-${randomUUID().slice(0, 6)}`,
+					role: "assistant",
+					content: [block],
+					timestamp: Date.now(),
+					model: this.currentModel,
+				});
+				if (!conv.isEphemeral) this.store.queueWrite(turn.cwd, conv);
+				this.flushSnapshot();
+			};
 			const rootCardHost: AcpSubagentCardHost = {
-				append: (block) => {
-					turn.streamingMessage?.content.push(block);
-				},
+				append: (block) => appendRootBlock(block),
 				pushResult: (message) => {
-					turn.pendingToolResults.push(message);
+					if (this.activeTurns.get(conv.id) === turn) {
+						turn.pendingToolResults.push(message);
+						return;
+					}
+					conv.messages.push(message);
+					if (!conv.isEphemeral) this.store.queueWrite(turn.cwd, conv);
+					this.flushSnapshot();
 				},
 				touch: () => this.flushSnapshot(),
 			};
@@ -1803,16 +1836,19 @@ export class UniversalSession implements DispatchSession {
 				},
 				onSubagentReset: () => {
 					rootSubagentCards.clear();
+					this.acpDrainSettlers.delete(conv.id);
 					removeAcpSubagentConversations(this.acpHost(), conv.id);
 				},
 				onSubagentSpawned: (info) => {
 					const childConv = ensureAcpSubagentConversation(this.acpHost(), conv, info);
 					let card: AcpSubagentCard | null = null;
-					if (!info.replaying && turn.streamingMessage) {
+					if (!info.replaying) {
+						// Keep the card even after this turn finalized: a background child may be
+						// announced (or finish) while the connection drains.
 						card = makeAcpSubagentCard(rootCardHost, childConv.id, info);
 						rootSubagentCards.set(info.sessionId, card);
 					}
-					return createAcpSubagentSink(this.acpHost(), childConv, info, isCurrent, card);
+					return createAcpSubagentSink(this.acpHost(), childConv, info, isReachable, card);
 				},
 				onSubagentMessage: (message) => {
 					// The parent transcript is already in keel's store; replaying it would duplicate it.
@@ -1825,6 +1861,28 @@ export class UniversalSession implements DispatchSession {
 					} else if (message.recipientSessionId === rootSessionId && message.senderSessionId) {
 						rootSubagentCards.get(message.senderSessionId)?.reply(text);
 					}
+				},
+				onSubagentClosed: (reason) => {
+					// Settle every card whose turn outlived the prompt (drain). `finishUnknown` is a
+					// no-op for cards that already finished; `mark...Unknown` only touches rows that
+					// are still streaming, so an idle-end close changes nothing.
+					const settlers = this.acpDrainSettlers.get(conv.id);
+					if (settlers) {
+						for (const settle of settlers) settle();
+						this.acpDrainSettlers.delete(conv.id);
+					}
+					// A forced close happened while children ran: show why their result is unknown.
+					const why =
+						reason === "connection-lost"
+							? pick(this.lang, "与引擎的连接中断，子代理结果未知", "Engine connection lost; subagent result unknown")
+							: reason === "abort" || reason === "dispose"
+								? pick(
+										this.lang,
+										"父回合已中止或会话关闭，子代理结果未知",
+										"Parent turn aborted or conversation closed; subagent result unknown",
+									)
+								: undefined;
+					markAcpSubagentDescendantsUnknown(this.acpHost(), conv.id, why);
 				},
 				// Engine permission request (Claude Code `can_use_tool`) -> reuse the same
 				// tool_approval_* messages the pi engine already drives the approval dialog with.
@@ -1855,7 +1913,7 @@ export class UniversalSession implements DispatchSession {
 			try {
 				// Must return: async sink methods (onApprovalRequest wiring, future ones) rely on
 				// the value/promise; the original form swallowed it, so callers waited forever.
-				const guardedSink = this.guardSink(sink, isCurrent);
+				const guardedSink = this.guardSink(sink, isCurrent, isReachable);
 				driver.setSystemPromptAppendix?.(this.markerSvc.buildGuidance().trim());
 				const mcpUrl = this.internalMcpUrl?.();
 				const bridgeConfig = resolveToolBridgeConfig(this.stateStore?.getSettingsSnapshot(this.clientId), this.engine);
@@ -2232,9 +2290,25 @@ export class UniversalSession implements DispatchSession {
 			at: Date.now(),
 		});
 		this.activeTurns.delete(turn.conv.id);
+		// The driver keeps the ACP connection open while native children still run. In that
+		// case the rows and cards must stay live: the turn ended for the user, not for the
+		// children. Only a closed generation settles them (unknown + reason).
+		const keepNative = turn.driver.hasLiveSubagents?.() === true;
 		// 在 settle 之前数：settle 会把仍 streaming 的原生子行标成 unknown。
 		noteAcpSubagentTurnEnd(this.acpHost(), turn.conv.id);
-		turn.settleSubagents?.();
+		if (!keepNative) {
+			turn.settleSubagents?.();
+			// No live children remain: any settler from an earlier draining turn is moot.
+			this.acpDrainSettlers.delete(turn.conv.id);
+		} else if (turn.settleSubagents) {
+			const settle = turn.settleSubagents;
+			let settlers = this.acpDrainSettlers.get(turn.conv.id);
+			if (!settlers) {
+				settlers = new Set();
+				this.acpDrainSettlers.set(turn.conv.id, settlers);
+			}
+			settlers.add(settle);
+		}
 		// A terminal frame that never arrived must not leave a banner (or a compaction
 		// gate) behind; the turn is over either way.
 		turn.compaction = undefined;
@@ -2247,7 +2321,16 @@ export class UniversalSession implements DispatchSession {
 		this.flushAssistantStretch(turn);
 		// 从**本回合第一段** assistant 消息往后扫（只收本回合，不重扫历史）。
 		// 插队会把回合切成多段，用最后一段当起点会漏掉前面几段里的孤儿调用（#1113 的老形态）。
-		closeOrphanToolCalls(conv, turn.stretchStartId);
+		// 仍在跑的原子代理卡不算孤儿：连接还会给它结果，不能提前写 `interrupted`。
+		const liveNativeCards = new Set<string>();
+		if (keepNative) {
+			for (const child of this.conversations.values()) {
+				if (child.subagentParentId === conv.id && child.subagentStreaming && child.subagentAcpSessionId) {
+					liveNativeCards.add(`sa-${child.subagentAcpSessionId}`);
+				}
+			}
+		}
+		closeOrphanToolCalls(conv, turn.stretchStartId, liveNativeCards);
 
 		const stats = this.ensureStats(conv);
 
@@ -2328,18 +2411,32 @@ export class UniversalSession implements DispatchSession {
 	/**
 	 * Wrap a sink so late callbacks from a superseded turn are dropped.
 	 *
+	 * Root-stream callbacks are turn-scoped. Native-subagent and approval callbacks are
+	 * **connection-scoped**: they must keep flowing after `finalizeTurn` removed the turn,
+	 * while the ACP connection still owns a background child (drain). Only the conversation
+	 * being gone (or the host disposed) ends their reachability.
+	 *
 	 * Only *functions* are wrapped: plain data such as `supportsApproval` must pass through
 	 * unchanged, otherwise `sink.supportsApproval === true` reads as a function and the
 	 * driver concludes there is no approval channel. The wrapper also has to return the
 	 * call's value, or async sink methods never resolve.
 	 */
-	private guardSink(sink: AgentEventSink, isCurrent: () => boolean): AgentEventSink {
+	private guardSink(sink: AgentEventSink, isCurrent: () => boolean, isReachable: () => boolean): AgentEventSink {
+		const reachableKeys = new Set<keyof AgentEventSink>([
+			"onSubagentSpawned",
+			"onSubagentMessage",
+			"onSubagentReset",
+			"onSubagentClosed",
+			"onApprovalRequest",
+			"onAskUserQuestions",
+		]);
 		return new Proxy(sink, {
 			get: (target, key: keyof AgentEventSink) => {
 				const value = target[key];
 				if (typeof value !== "function") return value;
+				const allowed = reachableKeys.has(key) ? isReachable : isCurrent;
 				return (...args: unknown[]) => {
-					if (!isCurrent()) return undefined;
+					if (!allowed()) return undefined;
 					return (value as (...args: unknown[]) => unknown).apply(target, args);
 				};
 			},
@@ -4867,6 +4964,7 @@ export class UniversalSession implements DispatchSession {
 			flushSnapshot: () => this.flushSnapshot(),
 			scheduleThrottledSnapshot: (forceFull) => this.scheduleThrottledSnapshot(forceFull),
 			releaseUiBridge: (convId) => this.uiBridge.release(convId),
+			notifySubagentWaitListeners: () => this.notifySubagentWaitListeners(),
 		};
 		this.acpHostCache = host;
 		return host;
@@ -5316,7 +5414,7 @@ export class UniversalSession implements DispatchSession {
 				conv.driverSessionId = sid;
 			}
 			if (!isCurrent()) return;
-			await subDriver.sendPrompt(prompt, undefined, this.guardSink(sink, isCurrent));
+			await subDriver.sendPrompt(prompt, undefined, this.guardSink(sink, isCurrent, isCurrent));
 		} catch (err: unknown) {
 			if (!isCurrent()) return;
 			const msg = err instanceof Error ? err.message : String(err);

@@ -12,7 +12,7 @@ import {
 } from "../../server/universal/index.js";
 import "../../server/markers/index.js";
 import type { ServerMessage } from "../../server/protocol.js";
-import type { AgentEventSink } from "../../server/universal/driver-base.js";
+import type { AgentEventSink, AgentSubagentSink } from "../../server/universal/driver-base.js";
 import { foldSnapshotFrames } from "../helpers/snapshot-frames.js";
 
 describe("Universal Agent 底座体系单测", () => {
@@ -407,6 +407,81 @@ describe("Universal Agent 底座体系单测", () => {
 			await session.prompt("should be rejected");
 			expect(session.getMessagesOfConversation("acp-sa-child-1")?.length).toBe(before);
 			expect(sent.some((m) => m.type === "notice" && m.level === "warning")).toBe(true);
+
+			session.dispose();
+		});
+
+		it("父回合结束后保活原生子代理行与卡片，强制关闭才标 unknown", async () => {
+			class DrainingSubagentDriver extends MockAgentDriver {
+				sink?: AgentEventSink;
+				child?: AgentSubagentSink;
+				live = true;
+
+				override async createSession() {
+					return "root-drain";
+				}
+
+				override hasLiveSubagents(): boolean {
+					return this.live;
+				}
+
+				override async sendPrompt(_prompt: string, _attachments: any, sink: AgentEventSink): Promise<void> {
+					this.sink = sink;
+					this.child = sink.onSubagentSpawned?.({
+						sessionId: "child-drain",
+						parentSessionId: "root-drain",
+						title: "Background",
+						description: "general",
+						state: { state: "running" },
+					});
+					sink.onTextDelta("parent answer");
+					sink.onTurnComplete({});
+				}
+			}
+
+			const sent: ServerMessage[] = [];
+			const driver = new DrainingSubagentDriver(tempDir);
+			const session = new UniversalSession({
+				clientId: "test-native-subagents-drain",
+				cwd: tempDir,
+				send: (msg) => sent.push(msg),
+				store: new UniversalSessionStore(tempDir),
+				driver,
+			});
+			await session.prompt("start");
+
+			const lastFrame = () =>
+				sent.filter((m) => m.type === "conversations").at(-1) as
+					Extract<ServerMessage, { type: "conversations" }> | undefined;
+			const frame = lastFrame();
+			const rootId = frame?.activeId ?? "";
+			// The parent turn ended, but the child still runs: the row stays live and the
+			// synthetic card must not be closed as `interrupted`.
+			expect(frame?.conversations.find((c) => c.id === "acp-sa-child-drain")?.isStreaming).toBe(true);
+			const rootMessages = session.getMessagesOfConversation(rootId) ?? [];
+			expect(
+				rootMessages.some(
+					(m) =>
+						m.role === "toolResult" &&
+						m.content.some((b) => b.type === "text" && String(b.text).includes("interrupted")),
+				),
+			).toBe(false);
+
+			// Late child traffic still lands because reachability follows the connection,
+			// not the (already finalized) turn.
+			driver.child?.onTextDelta("late child text");
+			expect(
+				session
+					.getMessagesOfConversation("acp-sa-child-drain")
+					?.some((m) => m.content.some((b) => b.type === "text" && b.text === "late child text")),
+			).toBe(true);
+
+			// A forced close (abort/dispose/connection lost) is the only path that marks the
+			// still-running row unknown.
+			driver.live = false;
+			driver.sink?.onSubagentClosed?.("abort");
+			const closed = lastFrame();
+			expect(closed?.conversations.find((c) => c.id === "acp-sa-child-drain")?.isStreaming).toBe(false);
 
 			session.dispose();
 		});

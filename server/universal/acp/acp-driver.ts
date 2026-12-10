@@ -18,7 +18,7 @@ import {
 import { spawnChildPiped } from "../../spawn-child.js";
 import { collectEnabledMcpServers, withInternalMcpServer } from "../engine-mcp.js";
 import { AcpConnection, AcpRpcError } from "./connection.js";
-import { AcpSessionSlot } from "./acp-session-slot.js";
+import { AcpSessionSlot, type AcpSessionReleaseReason } from "./acp-session-slot.js";
 import {
 	acpCompactionSummaryText,
 	acpElicitationContent,
@@ -79,10 +79,68 @@ interface PendingApprovalEntry {
 interface ActiveAcpRun {
 	/** Connection/session/child ownership lives in the slot, not in this per-turn handle. */
 	slot: AcpSessionSlot;
+	/** The connection generation this run belongs to (null for a one-shot history replay). */
+	gen?: AcpGeneration;
 	done: Promise<void>;
 	cancelled: boolean;
+	/** The prompt returned while native children still run: the connection stays open. */
+	draining: boolean;
 	stopped?: Promise<void>;
-	pendingApprovals: Map<string, PendingApprovalEntry>;
+}
+
+/**
+ * One live ACP connection. It can outlive a prompt when the engine still runs native
+ * children; `active` is the turn that currently owns root traffic, `last` is the most
+ * recent one and keeps receiving late background traffic while the slot drains.
+ */
+interface AcpGeneration {
+	slot: AcpSessionSlot;
+	connection: AcpConnection;
+	initResult?: AcpInitializeResult;
+	sessionResult?: Record<string, any>;
+	/** Shared across turns on this connection: a background child's approval outlives its turn. */
+	readonly pendingApprovals: Map<string, PendingApprovalEntry>;
+	/** Which turn announced each root-level child; its card lives in that turn's transcript. */
+	readonly rootChildOwner: Map<string, AcpTurnBinding>;
+	active: AcpTurnBinding | null;
+	last: AcpTurnBinding | null;
+	idleTimer: NodeJS.Timeout | null;
+	released: boolean;
+	releasePromise?: Promise<void>;
+	closeNotified: boolean;
+}
+
+/**
+ * Everything one `session/prompt` turn needs that is **not** connection state: the host
+ * sink for root traffic, the tool-call lifecycle, and the per-turn usage/elicitation
+ * bookkeeping. The connection dispatcher reads the generation's current binding at frame
+ * time, so the next prompt can reuse the same process instead of spawning a new one.
+ */
+interface AcpTurnBinding {
+	gen: AcpGeneration;
+	sink: AgentEventSink;
+	run: ActiveAcpRun;
+	tools: AcpToolCallRouter;
+	replaying: boolean;
+	settled: boolean;
+	promptInFlight: boolean;
+	usage?: AgentTurnUsage;
+	contextWindow?: number;
+	contextUsed?: number;
+	cost?: { amount?: number; currency?: string };
+	pendingAsyncElicitations: Set<Promise<{ replyText: string | null }>>;
+	bridgedTaskCalls: Map<string, BridgedTaskCall>;
+	finishTurn(error?: Error): void;
+	dispatch(params: Record<string, any>): void;
+	handleRequest(request: AcpServerRequest): Promise<unknown>;
+}
+
+interface BridgedTaskCall {
+	subagentSessionId: string;
+	childSink: AgentSubagentSink;
+	info: AgentSubagentInfo;
+	promptSent: boolean;
+	lastOutput: string;
 }
 
 export interface AcpDriverBaseOptions {
@@ -106,6 +164,22 @@ const HOST_OWNED_SLASH = new Set([
 ]);
 
 const acpSlashCache = new Map<string, AcpAvailableCommand[]>();
+
+/**
+ * How long a connection with no live children stays open after the last child settles.
+ *
+ * This is **idle reaping only**: a running child has no deadline at all (it may run for
+ * days), and a new prompt during the grace reuses the process. 30s is the initial value;
+ * lower it once real last-frame persistence latency is measured.
+ */
+const DEFAULT_ACP_SUBAGENT_IDLE_GRACE_MS = 30_000;
+
+function acpSubagentIdleGraceMs(): number {
+	const raw = process.env.KEEL_ACP_SUBAGENT_IDLE_GRACE_MS?.trim();
+	if (!raw) return DEFAULT_ACP_SUBAGENT_IDLE_GRACE_MS;
+	const value = Number(raw);
+	return Number.isFinite(value) && value >= 0 ? value : DEFAULT_ACP_SUBAGENT_IDLE_GRACE_MS;
+}
 
 function mergeAcpUsage(prev: AgentTurnUsage | undefined, next: AgentTurnUsage | undefined): AgentTurnUsage | undefined {
 	if (!next) return prev;
@@ -338,6 +412,8 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 	private active?: ActiveAcpRun;
 	/** Connection/session/child ownership for the current (and next) ACP connection. */
 	private readonly slot = new AcpSessionSlot();
+	/** The live connection generation, including its drain timer; null while closed. */
+	private gen: AcpGeneration | null = null;
 	private nativeSlashCommands: AcpAvailableCommand[] = [];
 	private slashCommandsChanged = false;
 	/** `initialize` advertisement of `session/load`, memoized so a replay never spawns a CLI twice for nothing. */
@@ -656,11 +732,12 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 	}
 
 	override async respondApproval(requestId: string, decision: "approve" | "edit" | "deny"): Promise<boolean> {
-		const run = this.active;
-		if (!run) return false;
-		const entry = run.pendingApprovals.get(requestId);
-		if (!entry) return false;
-		run.pendingApprovals.delete(requestId);
+		// Approvals live on the connection generation: a background child's prompt must stay
+		// answerable after its parent turn ended (drain), and the next turn shares the same map.
+		const pending = this.gen?.pendingApprovals;
+		const entry = pending?.get(requestId);
+		if (!entry || !pending) return false;
+		pending.delete(requestId);
 		entry.resolve(decision);
 		return true;
 	}
@@ -668,12 +745,6 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 	async sendPrompt(prompt: string, attachments: PromptAttachment[] | undefined, sink: AgentEventSink): Promise<void> {
 		if (this.disposed) throw new Error(`${this.name} driver disposed`);
 		if (this.active) throw new Error(`${this.name} is already running`);
-		// The previous turn may still be closing (the host starts queued prompts from
-		// `onTurnComplete`, before that turn's `finally`). The slot owns the generation:
-		// wait for it to settle instead of racing `beginOpen()`. No barrier = closed, and
-		// the spawn below stays synchronous.
-		const closeBarrier = this.slot.closeBarrier();
-		if (closeBarrier) await closeBarrier;
 
 		const cwd = this.cwd;
 		const content = buildAcpPromptContent(prompt, attachments, {
@@ -682,552 +753,740 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 			driverLabel: this.name,
 		});
 
-		const launch = this.resolveLaunchAsync ? await this.resolveLaunchAsync(cwd) : this.resolveLaunch(cwd);
-		const spawned = spawnChildPiped({
-			cmd: launch.file,
-			args: launch.args,
-			cwd,
-			...(launch.env ? { env: launch.env } : {}),
-		});
+		let gen = this.reusableGeneration();
+		const reuse = Boolean(gen);
+		if (gen) {
+			// A new prompt arrived while children ran (or during the idle grace): cancel the
+			// reaper and keep the same process, so background children survive.
+			this.cancelIdleGrace(gen);
+		} else {
+			// The previous turn may still be closing (the host starts queued prompts from
+			// `onTurnComplete`, before that turn's `finally`). Wait for the slot instead of
+			// racing `beginOpen()`. No barrier = closed, and the spawn below stays synchronous.
+			const closeBarrier = this.slot.closeBarrier();
+			if (closeBarrier) await closeBarrier;
+			if (this.disposed) throw new Error(`${this.name} driver disposed`);
 
-		let finish!: () => void;
-		this.slot.beginOpen("fresh");
-		const run: ActiveAcpRun = {
-			slot: this.slot,
-			cancelled: false,
-			pendingApprovals: new Map(),
-			done: new Promise<void>((resolve) => {
-				finish = resolve;
-			}),
-		};
-		this.active = run;
+			const launch = this.resolveLaunchAsync ? await this.resolveLaunchAsync(cwd) : this.resolveLaunch(cwd);
+			const spawned = spawnChildPiped({
+				cmd: launch.file,
+				args: launch.args,
+				cwd,
+				...(launch.env ? { env: launch.env } : {}),
+			});
+			this.slot.beginOpen("fresh");
+			gen = this.createGeneration(spawned);
+			this.gen = gen;
+			this.slot.attachConnection(gen.connection);
+		}
 
-		let settled = false;
-		let replaying = false;
-		let promptInFlight = false;
-		let usage: AgentTurnUsage | undefined;
-		let contextWindow: number | undefined;
-		/** `usage_update.used`: 最近一次 API 调用的 prompt+output，即真实上下文占用。 */
-		let contextUsed: number | undefined;
-		/** `usage_update.cost`: 引擎的会话累计成本读数（宿主取差分）。 */
-		let cost: { amount?: number; currency?: string } | undefined;
-		const bridgedTaskCalls = new Map<
-			string,
-			{
-				subagentSessionId: string;
-				childSink: AgentSubagentSink;
-				info: AgentSubagentInfo;
-				promptSent: boolean;
-				lastOutput: string;
-			}
-		>();
-		const isTaskTool = (name: string): boolean => /(?:^|[:/_])task$/i.test(name);
-		const maybeBridgeTaskTool = (id: string, rawName: string, update: Record<string, any>): boolean => {
-			if (!this.bridgeTaskToolToSubagent) return false;
-			if (!bridgedTaskCalls.has(id) && !isTaskTool(rawName)) return false;
-			const args = extractAcpToolArgs(update);
-			const desc =
-				typeof args.description === "string" && args.description.trim()
-					? args.description.trim()
-					: typeof update.title === "string" && update.title.trim() && update.title.trim() !== "task"
-						? update.title.trim()
-						: undefined;
-			const role =
-				typeof args.subagent_type === "string" && args.subagent_type.trim() ? args.subagent_type.trim() : undefined;
-			const promptText = typeof args.prompt === "string" && args.prompt.trim() ? args.prompt.trim() : undefined;
-			let entry = bridgedTaskCalls.get(id);
-			if (!entry) {
-				const subagentSessionId = `task:${id}`;
-				const info: AgentSubagentInfo = {
-					sessionId: subagentSessionId,
-					parentSessionId: run.slot.sessionId,
-					title: desc ?? (role ? `Subagent (${role})` : "Subagent"),
-					...(role ? { description: role } : {}),
-					state: { state: "running" },
-					replaying,
-				};
-				const childSink = sink.onSubagentSpawned?.(info);
-				if (!childSink) return false;
-				entry = { subagentSessionId, childSink, info, promptSent: false, lastOutput: "" };
-				bridgedTaskCalls.set(id, entry);
-				childSink.onState(info);
-			} else {
-				const nextTitle = desc ?? entry.info.title;
-				const nextDesc = role ?? entry.info.description;
-				if (nextTitle !== entry.info.title || nextDesc !== entry.info.description) {
-					entry.info = {
-						...entry.info,
-						title: nextTitle,
-						...(nextDesc ? { description: nextDesc } : {}),
-					};
-					entry.childSink.onState(entry.info);
-				}
-			}
-			if (promptText && !entry.promptSent) {
-				entry.promptSent = true;
-				const promptMsg: AgentSubagentMessage = {
-					senderSessionId: run.slot.sessionId,
-					recipientSessionId: entry.subagentSessionId,
-					content: [{ type: "text", text: promptText }],
-					replaying,
-				};
-				sink.onSubagentMessage?.(promptMsg);
-				entry.childSink.onMessage?.({
-					senderSessionId: run.slot.sessionId,
-					recipientSessionId: entry.subagentSessionId,
-					content: [{ type: "text", text: promptText }],
-					replaying,
-				});
-			}
-			const out = extractAcpToolOutput(update, this.name);
-			if (out.output && out.output !== entry.lastOutput) {
-				const delta = out.output.startsWith(entry.lastOutput) ? out.output.slice(entry.lastOutput.length) : out.output;
-				entry.lastOutput = out.output;
-				if (delta && !replaying) entry.childSink.onTextDelta(delta);
-			}
-			if (update.status === "completed" || update.status === "failed") {
-				const terminalState = update.status === "failed" ? "failed" : "completed";
-				entry.info = {
-					...entry.info,
-					state: {
-						state: terminalState,
-						...(out.error ? { error: { message: out.error } } : {}),
-					},
-				};
-				entry.childSink.onState(entry.info);
-				const summary = out.error ?? out.output ?? "";
-				if (summary) {
-					sink.onSubagentMessage?.({
-						senderSessionId: entry.subagentSessionId,
-						recipientSessionId: run.slot.sessionId,
-						content: [{ type: "text", text: summary }],
-						replaying,
-					});
-				}
-				bridgedTaskCalls.delete(id);
-			}
-			return true;
-		};
-		const isUpdateStepsTool = (name: string): boolean => /(?:^|[:/_])update_steps$/i.test(name);
-		const isTodoWriteTool = (name: string): boolean => /(?:^|[:/_])todo_?write$/i.test(name);
-		const bridgeSteps = (key: string, name: string, update: Record<string, any>) => {
-			if (isUpdateStepsTool(name)) {
-				const args = extractAcpToolArgs(update);
-				if (Array.isArray(args.steps)) {
-					sink.onPlanUpdate?.(normalizeSolPlanToPlanSteps(args.steps).steps);
-				}
-				return;
-			}
-			if (isTodoWriteTool(name)) {
-				const args = extractAcpToolArgs(update);
-				if (Array.isArray(args.todos)) {
-					sink.onPlanUpdate?.(normalizeSolPlanToPlanSteps(args.todos).steps);
-				}
-			}
-		};
-		// 根回合、子会话流量、历史重放共用同一条工具卡生命周期（AcpToolCallRouter）。
-		const tools = new AcpToolCallRouter(this.name, {
-			bridgeTaskTool: (id, toolName, update) => maybeBridgeTaskTool(id, toolName, update),
-			bridgeSteps,
-		});
-
-		const pendingAsyncElicitations = new Set<Promise<{ replyText: string | null }>>();
-		const slot = this.slot;
+		const generation = gen!;
+		const binding = this.createTurnBinding(generation, sink);
+		generation.active = binding;
+		generation.last = binding;
+		this.active = binding.run;
+		const slot = generation.slot;
 		slot.sessionId ||= this.sessionId;
 
-		const noteSession = (sessionId: unknown) => {
-			if (typeof sessionId !== "string" || !sessionId || this.sessionId === sessionId) return;
-			this.sessionId = sessionId;
-			slot.sessionId = sessionId;
-			sink.onSessionStarted?.(sessionId);
-		};
-
-		const finishTurn = (error?: Error) => {
-			if (settled) return;
-			settled = true;
-			slot.endPrompt();
-			// Sealed before `onTurnComplete`: the host drains its queued prompt from that
-			// callback, i.e. before this run's `finally` closes the connection. The next
-			// turn waits on the slot instead of seeing "idle but not closed yet".
-			slot.seal();
-			if (this.active === run) this.active = undefined;
-			const model = this.getCurrentModel();
-			if (run.cancelled) finish();
-			else if (error) sink.onError(error);
-			else sink.onTurnComplete({ ...(usage ? { usage } : {}), ...(model !== undefined ? { model } : {}) });
-			finish();
-		};
-
-		const handlePermissionRequest = async (params: AcpPermissionRequestParams): Promise<unknown> => {
-			if (!sink.supportsApproval || typeof sink.onApprovalRequest !== "function") {
-				return formatAcpPermissionResponse(params, "cancel");
-			}
-			const controller = run.slot.connection!.createQuestionController();
-			if (controller.signal.aborted) {
-				run.slot.connection!.finishQuestionController(controller);
-				return formatAcpPermissionResponse(params, "cancel");
-			}
-			const requestId = `acp-perm-${++this.approvalSeq}`;
-			const toolCall = params.toolCall ?? {};
-			const toolName = extractAcpToolName(toolCall);
-			const toolArgs = extractAcpToolArgs(toolCall);
-			const childSessionId =
-				typeof params.sessionId === "string" && params.sessionId !== run.slot.sessionId ? params.sessionId : undefined;
-			const childInfo = childSessionId ? slot.subagentInfo.get(childSessionId) : undefined;
-			const decision = await new Promise<"approve" | "edit" | "deny" | "cancel">((resolve) => {
-				const done = (value: "approve" | "edit" | "deny" | "cancel") => {
-					controller.signal.removeEventListener("abort", onAbort);
-					run.pendingApprovals.delete(requestId);
-					resolve(value);
-				};
-				const onAbort = () => done("cancel");
-				controller.signal.addEventListener("abort", onAbort, { once: true });
-				run.pendingApprovals.set(requestId, { params, resolve: done });
-				sink.onApprovalRequest!(requestId, toolName, toolArgs, {
-					...(Array.isArray(params.options) ? { suggestions: params.options } : {}),
-					...(childSessionId
-						? {
-								subagentSessionId: childSessionId,
-								...(childInfo?.title || childInfo?.description
-									? { subagentTitle: childInfo.title ?? childInfo.description }
-									: {}),
-							}
-						: {}),
-				});
-			});
-			run.slot.connection!.finishQuestionController(controller);
-			return formatAcpPermissionResponse(params, decision);
-		};
-
-		const handleRequest = async (request: AcpServerRequest): Promise<unknown> => {
-			if (request.method === "elicitation/create") {
-				const isAsync = request.params?._meta?.codex?.delivery === "async";
-				const controller = run.slot.connection!.createQuestionController();
-				if (!isAsync) {
+		try {
+			if (!reuse) {
+				const connection = generation.connection;
+				const initResult = await connection.initialize(this.getInitializeOptions());
+				generation.initResult = initResult;
+				this.noteSteeringSupport(initResult);
+				await this.beforeSessionOpen(connection, initResult);
+				const mcpServers = this.getMcpServers(cwd);
+				const sessionParams = this.getSessionParams(cwd, mcpServers);
+				const caps = initResult.agentCapabilities;
+				const sessionCaps = caps?.sessionCapabilities ?? caps?.session_capabilities;
+				const canLoadSession = caps?.loadSession === true || (caps?.loadSession !== false && !sessionCaps?.resume);
+				const canResumeSession = Boolean(sessionCaps?.resume);
+				slot.origin = this.sessionId ? (canLoadSession ? "replayed" : canResumeSession ? "reused" : "fresh") : "fresh";
+				// A new engine session or a load both discard the host-side child state: the load
+				// replays children parent-first, and a new session has none.
+				sink.onSubagentReset?.();
+				let sessionResult: Record<string, any>;
+				if (this.sessionId && canLoadSession) {
+					binding.replaying = true;
 					try {
-						return await handleAcpElicitationRequest(request.params, sink, controller);
+						sessionResult = (await connection.request("session/load", {
+							...sessionParams,
+							sessionId: this.sessionId,
+						})) ?? { sessionId: this.sessionId };
+					} catch (err) {
+						if (err instanceof AcpRpcError && err.code === -32601) {
+							binding.replaying = false;
+							slot.origin = canResumeSession ? "reused" : "fresh";
+							sessionResult = canResumeSession
+								? ((await connection.request("session/resume", {
+										...sessionParams,
+										sessionId: this.sessionId,
+									})) ?? { sessionId: this.sessionId })
+								: ((await connection.request("session/new", sessionParams)) ?? {});
+						} else {
+							throw err;
+						}
 					} finally {
-						run.slot.connection!.finishQuestionController(controller);
+						binding.replaying = false;
 					}
+				} else if (this.sessionId && canResumeSession) {
+					slot.origin = "reused";
+					sessionResult = (await connection.request("session/resume", {
+						...sessionParams,
+						sessionId: this.sessionId,
+					})) ?? { sessionId: this.sessionId };
+				} else {
+					slot.origin = "fresh";
+					sessionResult = (await connection.request("session/new", sessionParams)) ?? {};
 				}
-				let resolveOutcome!: (outcome: { replyText: string | null }) => void;
-				const pending = new Promise<{ replyText: string | null }>((resolve) => {
-					resolveOutcome = resolve;
-				});
-				pendingAsyncElicitations.add(pending);
-				try {
-					const { questions, schema, result } = await askAcpElicitationQuestions(request.params, sink, controller);
-					if (result === null || (typeof result === "object" && !Array.isArray(result))) {
-						resolveOutcome({ replyText: null });
-						return { action: "cancel" };
-					}
-					if (promptInFlight) {
-						resolveOutcome({ replyText: null });
-						return { action: "accept", content: acpElicitationContent(questions, schema, result) };
-					}
-					const replyText = formatAcpQuestionAnswersText(questions, result).trim();
-					resolveOutcome({ replyText: replyText || null });
-					// The original `session/prompt` already returned; cancel the async elicitation so the
-					// adapter does not launch an untracked background steering turn, and let our prompt loop
-					// send the follow-up `session/prompt` on this connection instead.
-					return { action: "cancel" };
-				} finally {
-					pendingAsyncElicitations.delete(pending);
-					run.slot.connection!.finishQuestionController(controller);
-				}
+				generation.sessionResult = sessionResult;
+				slot.sessionId = String(sessionResult.sessionId ?? slot.sessionId);
+				this.noteBindingSession(binding, slot.sessionId);
+				slot.opened(slot.sessionId);
+				this.onSessionInitialized(initResult, sessionResult);
+				await this.configureSession(connection, slot.sessionId, initResult, sessionResult);
+			} else if (generation.initResult && generation.sessionResult) {
+				// Reused process: apply the current model/mode/thinking before prompting.
+				await this.configureSession(
+					generation.connection,
+					slot.sessionId,
+					generation.initResult,
+					generation.sessionResult,
+				);
 			}
-			if (request.method === "session/request_permission") {
-				return handlePermissionRequest(request.params as AcpPermissionRequestParams);
-			}
-			const custom = await this.onCustomRequest(request, {
-				connection: run.slot.connection!,
-				sessionId: run.slot.sessionId,
-				sink,
-			});
-			if (custom.handled) return custom.result;
-			throw new AcpRpcError(`Unsupported ${this.acpLabel} request: ${request.method}`, -32601);
-		};
 
-		/**
-		 * ACP `subagent_update`: the first one announces a child session on `parentSessionId`;
-		 * later ones patch its labels/state. The host returns the sink that owns that child's
-		 * transcript; nested announcements recurse through the child sink.
-		 */
-		const handleSubagentUpdate = (update: Record<string, any>, parentSessionId: string) => {
-			const childSessionId = typeof update.sessionId === "string" ? update.sessionId : "";
-			if (!childSessionId) return;
-			const merged = mergeSubagentInfo(slot.subagentInfo.get(childSessionId), update, parentSessionId, replaying);
-			slot.subagentInfo.set(childSessionId, merged);
-			if (merged.capabilities?.cancel) run.slot.subagentCancel.add(childSessionId);
-			else run.slot.subagentCancel.delete(childSessionId);
-			let childSink = slot.subagentSinks.get(childSessionId);
-			if (!childSink) {
-				const parentSink = parentSessionId === run.slot.sessionId ? sink : slot.subagentSinks.get(parentSessionId);
-				childSink = parentSink?.onSubagentSpawned?.(merged);
-				if (!childSink) return;
-				slot.subagentSinks.set(childSessionId, childSink);
-			}
-			childSink.onState(merged);
-		};
+			slot.beginPrompt();
+			await this.runPromptLoop(binding, content);
+		} catch (error) {
+			binding.finishTurn(error instanceof Error ? error : new Error(String(error)));
+		} finally {
+			await this.stopRun(binding.run);
+		}
+	}
 
+	/** The live connection a prompt may reuse; only a draining generation qualifies. */
+	private reusableGeneration(): AcpGeneration | null {
+		const gen = this.gen;
+		if (!gen || gen.released || !gen.connection) return null;
+		if (gen.slot.state !== "draining") return null;
+		return gen;
+	}
+
+	private createGeneration(spawned: ReturnType<typeof spawnChildPiped>): AcpGeneration {
+		const gen: AcpGeneration = {
+			slot: this.slot,
+			connection: null as unknown as AcpConnection,
+			pendingApprovals: new Map(),
+			rootChildOwner: new Map(),
+			active: null,
+			last: null,
+			idleTimer: null,
+			released: false,
+			closeNotified: false,
+		};
 		const connection = new AcpConnection(
 			spawned.child,
 			spawned,
 			this.acpLabel,
-			({ method, params }) => {
-				if (run.cancelled || settled || method !== "session/update") return;
-				const update = params.update ?? {};
-				const kind = update.sessionUpdate;
-				const outerSessionId =
-					typeof params.sessionId === "string" && params.sessionId ? params.sessionId : run.slot.sessionId;
-				const isRootSession = outerSessionId === run.slot.sessionId;
-
-				if (kind === "subagent_update") {
-					handleSubagentUpdate(update, outerSessionId);
-					return;
-				}
-
-				// Traffic of a native child session goes to that child's transcript. The RFD
-				// forbids guessing a parent, so an unannounced child is dropped.
-				if (!isRootSession) {
-					const childSink = slot.subagentSinks.get(outerSessionId);
-					if (!childSink) return;
-					if (kind === "agent_message_chunk" && typeof update.content?.text === "string") {
-						childSink.onTextDelta(update.content.text);
-					} else if (kind === "agent_thought_chunk" && typeof update.content?.text === "string") {
-						childSink.onThinkingDelta(update.content.text);
-					} else if (kind === "tool_call" || kind === "tool_call_update") {
-						tools.handle(outerSessionId, kind, update, childSink, false);
-					} else if (kind === "session_message") {
-						childSink.onMessage?.(subagentMessageFromUpdate(update, replaying));
-					}
-					return;
-				}
-
-				const handlePlanSessionUpdate = (updateKind: unknown, payload: Record<string, any>): boolean => {
-					if (updateKind === "plan" && Array.isArray(payload.entries)) {
-						sink.onPlanUpdate?.(normalizeSolPlanToPlanSteps(payload.entries).steps);
-						return true;
-					}
-					if (updateKind === "plan_update" && payload.plan && typeof payload.plan === "object") {
-						const plan = payload.plan as Record<string, unknown>;
-						const planId = typeof plan.planId === "string" ? plan.planId : "";
-						// Subagent TodoWrite checklists carry `plan:<parentToolUseId>`; keep them off the root board.
-						if (planId.startsWith("plan:")) return true;
-						if (plan.type === "items" && Array.isArray(plan.entries)) {
-							sink.onPlanUpdate?.(normalizeSolPlanToPlanSteps(plan.entries).steps);
-						} else if (plan.type === "markdown" && typeof plan.content === "string") {
-							const trimmed = plan.content.trim();
-							if (trimmed) {
-								const extracted = extractPlanStepsFromMarkdown(trimmed);
-								if (extracted.length > 0) sink.onPlanUpdate?.(extracted);
-								sink.onPlanMarkdownUpdate?.(trimmed);
-							} else {
-								sink.onPlanMarkdownUpdate?.(null);
-							}
-						}
-						return true;
-					}
-					if (updateKind === "plan_removed") {
-						const planId = typeof payload.planId === "string" ? payload.planId : "";
-						if (planId.startsWith("plan:")) return true;
-						if (planId === "plan-mode") {
-							sink.onPlanMarkdownUpdate?.(null);
-						} else if (planId === "plan") {
-							sink.onPlanUpdate?.([]);
-						} else {
-							sink.onPlanUpdate?.([]);
-							sink.onPlanMarkdownUpdate?.(null);
-						}
-						return true;
-					}
-					return false;
-				};
-
-				if (replaying) {
-					// The root transcript is already in the host's own message store; only native
-					// child history is rebuilt from this replay (handled above by session id).
-					if (kind === "available_commands_update" && Array.isArray(update.availableCommands)) {
-						this.updateNativeSlashCommands(update.availableCommands);
-					} else if (kind === "tool_call" || kind === "tool_call_update") {
-						// 根历史整段丢弃，但计划板仍要读这些帧里的工具名。
-						const id = String(update.toolCallId ?? "");
-						if (id) tools.observeName(outerSessionId, id, update);
-					} else if ((kind === "plan_update" || kind === "plan_removed") && handlePlanSessionUpdate(kind, update)) {
-						// Replay plan_update/plan_removed on session/load while ignoring legacy `plan` replays.
-					} else if (kind === "compaction_update" || kind === "compaction_summary_chunk") {
-						// 根对话的压缩卡已经随 keel 自己的消息存储落盘；重放再插一次会重复。
-					} else {
-						this.onCustomUpdate(update, { sessionId: outerSessionId, replaying, sink });
-					}
-					return;
-				}
-
-				if (kind === "agent_message_chunk" && typeof update.content?.text === "string") {
-					sink.onTextDelta(update.content.text);
-				} else if (kind === "agent_thought_chunk" && typeof update.content?.text === "string") {
-					sink.onThinkingDelta(update.content.text);
-				} else if (kind === "tool_call" || kind === "tool_call_update") {
-					tools.handle(outerSessionId, kind, update, sink, true);
-				} else if (kind === "usage_update") {
-					// ACP `UsageUpdate` = { used, size, cost? }：size 是模型的上下文窗口，
-					// used 是当前占用。窗口给底栏的分母，占用给分子（两者都只有引擎知道）。
-					if (
-						this.contextWindowTrusted &&
-						typeof update.size === "number" &&
-						Number.isFinite(update.size) &&
-						update.size > 0
-					) {
-						contextWindow = update.size;
-					}
-					if (typeof update.used === "number" && Number.isFinite(update.used) && update.used >= 0) {
-						contextUsed = update.used;
-					}
-					if (update.cost && typeof update.cost === "object") cost = update.cost as typeof cost;
-					// 回合进行中就推一次：`session/prompt` 要等到回合结束才返回，
-					// 手动 `/compact` 之后的回落值不能拖到那时才上屏（issue #1082）。
-					if (contextUsed !== undefined) {
-						sink.onUsageUpdate?.(
-							contextWindow !== undefined
-								? { contextTokens: contextUsed, contextWindow }
-								: { contextTokens: contextUsed },
-						);
-					}
-				} else if (kind === "compaction_update") {
-					// ACP 的压缩生命周期（`session.compaction` 协商后才发）。宿主用它与
-					// `compaction_summary_chunk` 画横幅/落摘要卡；未知 kind 仍走 onCustomUpdate。
-					const compactionId = typeof update.compactionId === "string" ? update.compactionId : "";
-					if (compactionId) {
-						const summary = acpCompactionSummaryText(update.summary);
-						const error = typeof update.error === "string" && update.error.trim() ? update.error.trim() : "";
-						sink.onCompactionUpdate?.({
-							compactionId,
-							status: typeof update.status === "string" ? update.status : "in_progress",
-							...(summary ? { summary } : {}),
-							...(error ? { error } : {}),
-						});
-					}
-				} else if (kind === "compaction_summary_chunk") {
-					const compactionId = typeof update.compactionId === "string" ? update.compactionId : "";
-					const text = acpCompactionSummaryText([update.content]);
-					if (compactionId && text) sink.onCompactionSummaryChunk?.({ compactionId, text });
-				} else if (kind === "available_commands_update" && Array.isArray(update.availableCommands)) {
-					this.updateNativeSlashCommands(update.availableCommands);
-				} else if (handlePlanSessionUpdate(kind, update)) {
-					// handled above
-				} else if (kind === "session_message") {
-					sink.onSubagentMessage?.(subagentMessageFromUpdate(update, false));
-				} else {
-					this.onCustomUpdate(update, { sessionId: outerSessionId, replaying, sink });
-				}
+			(notification) => {
+				if (notification.method !== "session/update" || gen.released) return;
+				(gen.active ?? gen.last)?.dispatch(notification.params ?? {});
 			},
-			handleRequest,
+			(request) => {
+				const turn = gen.active ?? gen.last;
+				if (!turn) throw new AcpRpcError(`Unsupported ${this.acpLabel} request: ${request.method}`, -32601);
+				return turn.handleRequest(request);
+			},
 		);
-		run.slot.attachConnection(connection);
+		gen.connection = connection;
+		void connection.closedPromise.then(() => {
+			// A prompt in flight sees its request reject and owns the close path; a drain
+			// generation has nobody to notice, so release it here (children become unknown).
+			if (gen.released || gen.active) return;
+			void this.releaseGeneration(gen, "connection-lost");
+		});
+		return gen;
+	}
 
-		try {
-			const initResult = await connection.initialize(this.getInitializeOptions());
-			this.noteSteeringSupport(initResult);
-			await this.beforeSessionOpen(connection, initResult);
-			const mcpServers = this.getMcpServers(cwd);
-			const sessionParams = this.getSessionParams(cwd, mcpServers);
-			const caps = initResult.agentCapabilities;
-			const sessionCaps = caps?.sessionCapabilities ?? caps?.session_capabilities;
-			const canLoadSession = caps?.loadSession === true || (caps?.loadSession !== false && !sessionCaps?.resume);
-			const canResumeSession = Boolean(sessionCaps?.resume);
-			slot.origin = this.sessionId ? (canLoadSession ? "replayed" : canResumeSession ? "reused" : "fresh") : "fresh";
-			// A new engine session or a load both discard the host-side child state: the load
-			// replays children parent-first, and a new session has none.
-			sink.onSubagentReset?.();
-			let sessionResult: Record<string, any>;
-			if (this.sessionId && canLoadSession) {
-				replaying = true;
-				try {
-					sessionResult = (await connection.request("session/load", {
-						...sessionParams,
-						sessionId: this.sessionId,
-					})) ?? { sessionId: this.sessionId };
-				} catch (err) {
-					if (err instanceof AcpRpcError && err.code === -32601) {
-						replaying = false;
-						slot.origin = canResumeSession ? "reused" : "fresh";
-						sessionResult = canResumeSession
-							? ((await connection.request("session/resume", {
-									...sessionParams,
-									sessionId: this.sessionId,
-								})) ?? { sessionId: this.sessionId })
-							: ((await connection.request("session/new", sessionParams)) ?? {});
-					} else {
-						throw err;
-					}
-				} finally {
-					replaying = false;
-				}
-			} else if (this.sessionId && canResumeSession) {
-				slot.origin = "reused";
-				sessionResult = (await connection.request("session/resume", {
-					...sessionParams,
-					sessionId: this.sessionId,
-				})) ?? { sessionId: this.sessionId };
-			} else {
-				slot.origin = "fresh";
-				sessionResult = (await connection.request("session/new", sessionParams)) ?? {};
-			}
-			run.slot.sessionId = String(sessionResult.sessionId ?? run.slot.sessionId);
-			noteSession(run.slot.sessionId);
-			slot.opened(run.slot.sessionId);
-			this.onSessionInitialized(initResult, sessionResult);
-			await this.configureSession(connection, run.slot.sessionId, initResult, sessionResult);
+	private createTurnBinding(gen: AcpGeneration, sink: AgentEventSink): AcpTurnBinding {
+		let finish!: () => void;
+		const run: ActiveAcpRun = {
+			slot: gen.slot,
+			gen,
+			cancelled: false,
+			draining: false,
+			done: new Promise<void>((resolve) => {
+				finish = resolve;
+			}),
+		};
+		let binding!: AcpTurnBinding;
+		binding = {
+			gen,
+			sink,
+			run,
+			tools: new AcpToolCallRouter(this.name, {
+				bridgeTaskTool: (id, toolName, update) => this.bridgeTaskTool(binding, id, toolName, update),
+				bridgeSteps: (key, toolName, update) => this.bridgeSteps(binding, key, toolName, update),
+			}),
+			replaying: false,
+			settled: false,
+			promptInFlight: false,
+			pendingAsyncElicitations: new Set(),
+			bridgedTaskCalls: new Map(),
+			finishTurn: (error) => this.finishBindingTurn(binding, finish, error),
+			dispatch: (params) => this.dispatchUpdate(binding, params),
+			handleRequest: (request) => this.handleAcpRequest(binding, request),
+		};
+		return binding;
+	}
 
-			let nextPromptContent: AcpContentBlock[] | null = content;
-			let lastStopReason: string | undefined;
-			slot.beginPrompt();
-			while (nextPromptContent && !run.cancelled && !settled) {
-				promptInFlight = true;
-				let promptResult: AcpPromptResult;
-				try {
-					promptResult =
-						(await connection.request<AcpPromptResult>(
-							"session/prompt",
-							{ sessionId: run.slot.sessionId, prompt: nextPromptContent },
-							0,
-						)) ?? {};
-				} finally {
-					promptInFlight = false;
-				}
-				lastStopReason = promptResult.stopReason;
-				usage = mergeAcpUsage(
-					usage,
-					parseAcpUsage(promptResult.usage, {
-						contextWindow,
-						contextUsed,
-						cost,
-						inputIncludesCache: this.acpUsageInputIncludesCache,
-					}),
-				);
-				nextPromptContent = null;
-				if (run.cancelled || promptResult.stopReason === "cancelled") break;
-				if (pendingAsyncElicitations.size > 0) {
-					const outcomes = await Promise.all(Array.from(pendingAsyncElicitations));
-					const replies = outcomes.map((entry) => entry.replyText).filter((text): text is string => Boolean(text));
-					if (replies.length > 0 && !run.cancelled) {
-						nextPromptContent = [{ type: "text", text: replies.join("\n\n") }];
-					}
+	private finishBindingTurn(binding: AcpTurnBinding, resolveDone: () => void, error?: Error): void {
+		if (binding.settled) return;
+		binding.settled = true;
+		const { run, gen } = binding;
+		const slot = gen.slot;
+		const live = slot.liveChildSessions();
+		slot.endPrompt();
+		if (gen.active === binding) gen.active = null;
+		gen.last = binding;
+		if (run.cancelled) {
+			// Explicit stop takes the whole process down; children become unknown.
+			run.draining = false;
+			slot.seal();
+		} else if (live.length > 0 && !gen.connection.isClosed) {
+			// The turn is over for the user (success or a turn-level error); the engine still
+			// owns live children. No deadline: a background child may run for days. Idle grace
+			// starts only once all settle. A dead connection cannot drain — it falls through.
+			slot.beginDrain();
+			run.draining = true;
+		} else {
+			slot.seal();
+		}
+		if (this.active === run) this.active = undefined;
+		const model = this.getCurrentModel();
+		if (run.cancelled) {
+			// The host already finalized the turn.
+		} else if (error) {
+			binding.sink.onError(error);
+		} else {
+			binding.sink.onTurnComplete({
+				...(binding.usage ? { usage: binding.usage } : {}),
+				...(model !== undefined ? { model } : {}),
+			});
+		}
+		resolveDone();
+	}
+
+	private noteBindingSession(binding: AcpTurnBinding, sessionId: unknown): void {
+		if (typeof sessionId !== "string" || !sessionId || this.sessionId === sessionId) return;
+		this.sessionId = sessionId;
+		binding.gen.slot.sessionId = sessionId;
+		binding.sink.onSessionStarted?.(sessionId);
+	}
+
+	private async runPromptLoop(binding: AcpTurnBinding, content: AcpContentBlock[]): Promise<void> {
+		const { run, gen } = binding;
+		const slot = gen.slot;
+		let nextPromptContent: AcpContentBlock[] | null = content;
+		let lastStopReason: string | undefined;
+		while (nextPromptContent && !run.cancelled && !binding.settled) {
+			binding.promptInFlight = true;
+			let promptResult: AcpPromptResult;
+			try {
+				promptResult =
+					(await gen.connection.request<AcpPromptResult>(
+						"session/prompt",
+						{ sessionId: slot.sessionId, prompt: nextPromptContent },
+						0,
+					)) ?? {};
+			} finally {
+				binding.promptInFlight = false;
+			}
+			lastStopReason = promptResult.stopReason;
+			binding.usage = mergeAcpUsage(
+				binding.usage,
+				parseAcpUsage(promptResult.usage, {
+					contextWindow: binding.contextWindow,
+					contextUsed: binding.contextUsed,
+					cost: binding.cost,
+					inputIncludesCache: this.acpUsageInputIncludesCache,
+				}),
+			);
+			nextPromptContent = null;
+			if (run.cancelled || promptResult.stopReason === "cancelled") break;
+			if (binding.pendingAsyncElicitations.size > 0) {
+				const outcomes = await Promise.all(Array.from(binding.pendingAsyncElicitations));
+				const replies = outcomes.map((entry) => entry.replyText).filter((text): text is string => Boolean(text));
+				if (replies.length > 0 && !run.cancelled) {
+					nextPromptContent = [{ type: "text", text: replies.join("\n\n") }];
 				}
 			}
-			if (lastStopReason === "cancelled" && !run.cancelled) {
-				finishTurn(new Error(`${this.name} turn cancelled`));
-			} else {
-				finishTurn();
-			}
-		} catch (error) {
-			finishTurn(error instanceof Error ? error : new Error(String(error)));
-		} finally {
-			await this.stopRun(run);
-			await this.afterRunCleanup().catch(() => undefined);
+		}
+		if (lastStopReason === "cancelled" && !run.cancelled) {
+			binding.finishTurn(new Error(`${this.name} turn cancelled`));
+		} else {
+			binding.finishTurn();
 		}
 	}
 
+	private dispatchUpdate(binding: AcpTurnBinding, params: Record<string, any>): void {
+		const { gen } = binding;
+		if (gen.released) return;
+		// After a turn settles only a draining generation may still receive frames: those are
+		// the background children's updates and root hand-backs. A closing generation drops.
+		if (binding.settled && gen.slot.state !== "draining") return;
+		const update = params.update ?? {};
+		const kind = update.sessionUpdate;
+		const outerSessionId =
+			typeof params.sessionId === "string" && params.sessionId ? params.sessionId : gen.slot.sessionId;
+		const isRootSession = outerSessionId === gen.slot.sessionId;
+
+		if (kind === "subagent_update") {
+			this.handleSubagentUpdate(binding, update, outerSessionId);
+			return;
+		}
+
+		// Traffic of a native child session goes to that child's transcript. The RFD
+		// forbids guessing a parent, so an unannounced child is dropped.
+		if (!isRootSession) {
+			const childSink = gen.slot.subagentSinks.get(outerSessionId);
+			if (!childSink) return;
+			if (kind === "agent_message_chunk" && typeof update.content?.text === "string") {
+				childSink.onTextDelta(update.content.text);
+			} else if (kind === "agent_thought_chunk" && typeof update.content?.text === "string") {
+				childSink.onThinkingDelta(update.content.text);
+			} else if (kind === "tool_call" || kind === "tool_call_update") {
+				binding.tools.handle(outerSessionId, kind, update, childSink, false);
+			} else if (kind === "session_message") {
+				childSink.onMessage?.(subagentMessageFromUpdate(update, binding.replaying));
+			}
+			return;
+		}
+
+		const sink = binding.sink;
+		const handlePlanSessionUpdate = (updateKind: unknown, payload: Record<string, any>): boolean => {
+			if (updateKind === "plan" && Array.isArray(payload.entries)) {
+				sink.onPlanUpdate?.(normalizeSolPlanToPlanSteps(payload.entries).steps);
+				return true;
+			}
+			if (updateKind === "plan_update" && payload.plan && typeof payload.plan === "object") {
+				const plan = payload.plan as Record<string, unknown>;
+				const planId = typeof plan.planId === "string" ? plan.planId : "";
+				// Subagent TodoWrite checklists carry `plan:<parentToolUseId>`; keep them off the root board.
+				if (planId.startsWith("plan:")) return true;
+				if (plan.type === "items" && Array.isArray(plan.entries)) {
+					sink.onPlanUpdate?.(normalizeSolPlanToPlanSteps(plan.entries).steps);
+				} else if (plan.type === "markdown" && typeof plan.content === "string") {
+					const trimmed = plan.content.trim();
+					if (trimmed) {
+						const extracted = extractPlanStepsFromMarkdown(trimmed);
+						if (extracted.length > 0) sink.onPlanUpdate?.(extracted);
+						sink.onPlanMarkdownUpdate?.(trimmed);
+					} else {
+						sink.onPlanMarkdownUpdate?.(null);
+					}
+				}
+				return true;
+			}
+			if (updateKind === "plan_removed") {
+				const planId = typeof payload.planId === "string" ? payload.planId : "";
+				if (planId.startsWith("plan:")) return true;
+				if (planId === "plan-mode") {
+					sink.onPlanMarkdownUpdate?.(null);
+				} else if (planId === "plan") {
+					sink.onPlanUpdate?.([]);
+				} else {
+					sink.onPlanUpdate?.([]);
+					sink.onPlanMarkdownUpdate?.(null);
+				}
+				return true;
+			}
+			return false;
+		};
+
+		if (binding.replaying) {
+			// The root transcript is already in the host's own message store; only native
+			// child history is rebuilt from this replay (handled above by session id).
+			if (kind === "available_commands_update" && Array.isArray(update.availableCommands)) {
+				this.updateNativeSlashCommands(update.availableCommands);
+			} else if (kind === "tool_call" || kind === "tool_call_update") {
+				// 根历史整段丢弃，但计划板仍要读这些帧里的工具名。
+				const id = String(update.toolCallId ?? "");
+				if (id) binding.tools.observeName(outerSessionId, id, update);
+			} else if ((kind === "plan_update" || kind === "plan_removed") && handlePlanSessionUpdate(kind, update)) {
+				// Replay plan_update/plan_removed on session/load while ignoring legacy `plan` replays.
+			} else if (kind === "compaction_update" || kind === "compaction_summary_chunk") {
+				// 根对话的压缩卡已经随 keel 自己的消息存储落盘；重放再插一次会重复。
+			} else {
+				this.onCustomUpdate(update, { sessionId: outerSessionId, replaying: true, sink });
+			}
+			return;
+		}
+
+		if (kind === "agent_message_chunk" && typeof update.content?.text === "string") {
+			sink.onTextDelta(update.content.text);
+		} else if (kind === "agent_thought_chunk" && typeof update.content?.text === "string") {
+			sink.onThinkingDelta(update.content.text);
+		} else if (kind === "tool_call" || kind === "tool_call_update") {
+			binding.tools.handle(outerSessionId, kind, update, sink, true);
+		} else if (kind === "usage_update") {
+			// ACP `UsageUpdate` = { used, size, cost? }：size 是模型的上下文窗口，
+			// used 是当前占用。窗口给底栏的分母，占用给分子（两者都只有引擎知道）。
+			if (
+				this.contextWindowTrusted &&
+				typeof update.size === "number" &&
+				Number.isFinite(update.size) &&
+				update.size > 0
+			) {
+				binding.contextWindow = update.size;
+			}
+			if (typeof update.used === "number" && Number.isFinite(update.used) && update.used >= 0) {
+				binding.contextUsed = update.used;
+			}
+			if (update.cost && typeof update.cost === "object") binding.cost = update.cost as typeof binding.cost;
+			// 回合进行中就推一次：`session/prompt` 要等到回合结束才返回，
+			// 手动 `/compact` 之后的回落值不能拖到那时才上屏（issue #1082）。
+			if (binding.contextUsed !== undefined) {
+				sink.onUsageUpdate?.(
+					binding.contextWindow !== undefined
+						? { contextTokens: binding.contextUsed, contextWindow: binding.contextWindow }
+						: { contextTokens: binding.contextUsed },
+				);
+			}
+		} else if (kind === "compaction_update") {
+			// ACP 的压缩生命周期（`session.compaction` 协商后才发）。宿主用它与
+			// `compaction_summary_chunk` 画横幅/落摘要卡；未知 kind 仍走 onCustomUpdate。
+			const compactionId = typeof update.compactionId === "string" ? update.compactionId : "";
+			if (compactionId) {
+				const summary = acpCompactionSummaryText(update.summary);
+				const error = typeof update.error === "string" && update.error.trim() ? update.error.trim() : "";
+				sink.onCompactionUpdate?.({
+					compactionId,
+					status: typeof update.status === "string" ? update.status : "in_progress",
+					...(summary ? { summary } : {}),
+					...(error ? { error } : {}),
+				});
+			}
+		} else if (kind === "compaction_summary_chunk") {
+			const compactionId = typeof update.compactionId === "string" ? update.compactionId : "";
+			const text = acpCompactionSummaryText([update.content]);
+			if (compactionId && text) sink.onCompactionSummaryChunk?.({ compactionId, text });
+		} else if (kind === "available_commands_update" && Array.isArray(update.availableCommands)) {
+			this.updateNativeSlashCommands(update.availableCommands);
+		} else if (handlePlanSessionUpdate(kind, update)) {
+			// handled above
+		} else if (kind === "session_message") {
+			const message = subagentMessageFromUpdate(update, false);
+			const childId =
+				message.senderSessionId === gen.slot.sessionId ? message.recipientSessionId : message.senderSessionId;
+			const owner = childId ? gen.rootChildOwner.get(childId) : undefined;
+			(owner ?? binding).sink.onSubagentMessage?.(message);
+		} else {
+			this.onCustomUpdate(update, { sessionId: outerSessionId, replaying: false, sink });
+		}
+	}
+
+	private bridgeSteps(binding: AcpTurnBinding, key: string, name: string, update: Record<string, any>): void {
+		const isUpdateStepsTool = /(?:^|[:/_])update_steps$/i.test(name);
+		const isTodoWriteTool = /(?:^|[:/_])todo_?write$/i.test(name);
+		if (isUpdateStepsTool) {
+			const args = extractAcpToolArgs(update);
+			if (Array.isArray(args.steps)) {
+				binding.sink.onPlanUpdate?.(normalizeSolPlanToPlanSteps(args.steps).steps);
+			}
+			return;
+		}
+		if (isTodoWriteTool) {
+			const args = extractAcpToolArgs(update);
+			if (Array.isArray(args.todos)) {
+				binding.sink.onPlanUpdate?.(normalizeSolPlanToPlanSteps(args.todos).steps);
+			}
+		}
+	}
+
+	private bridgeTaskTool(binding: AcpTurnBinding, id: string, rawName: string, update: Record<string, any>): boolean {
+		if (!this.bridgeTaskToolToSubagent) return false;
+		const isTaskTool = /(?:^|[:/_])task$/i.test(rawName);
+		const bridgedTaskCalls = binding.bridgedTaskCalls;
+		if (!bridgedTaskCalls.has(id) && !isTaskTool) return false;
+		const args = extractAcpToolArgs(update);
+		const desc =
+			typeof args.description === "string" && args.description.trim()
+				? args.description.trim()
+				: typeof update.title === "string" && update.title.trim() && update.title.trim() !== "task"
+					? update.title.trim()
+					: undefined;
+		const role =
+			typeof args.subagent_type === "string" && args.subagent_type.trim() ? args.subagent_type.trim() : undefined;
+		const promptText = typeof args.prompt === "string" && args.prompt.trim() ? args.prompt.trim() : undefined;
+		let entry = bridgedTaskCalls.get(id);
+		if (!entry) {
+			const subagentSessionId = `task:${id}`;
+			const info: AgentSubagentInfo = {
+				sessionId: subagentSessionId,
+				parentSessionId: binding.gen.slot.sessionId,
+				title: desc ?? (role ? `Subagent (${role})` : "Subagent"),
+				...(role ? { description: role } : {}),
+				state: { state: "running" },
+				replaying: binding.replaying,
+			};
+			const childSink = binding.sink.onSubagentSpawned?.(info);
+			if (!childSink) return false;
+			entry = { subagentSessionId, childSink, info, promptSent: false, lastOutput: "" };
+			bridgedTaskCalls.set(id, entry);
+			childSink.onState(info);
+		} else {
+			const nextTitle = desc ?? entry.info.title;
+			const nextDesc = role ?? entry.info.description;
+			if (nextTitle !== entry.info.title || nextDesc !== entry.info.description) {
+				entry.info = {
+					...entry.info,
+					title: nextTitle,
+					...(nextDesc ? { description: nextDesc } : {}),
+				};
+				entry.childSink.onState(entry.info);
+			}
+		}
+		if (promptText && !entry.promptSent) {
+			entry.promptSent = true;
+			const promptMsg: AgentSubagentMessage = {
+				senderSessionId: binding.gen.slot.sessionId,
+				recipientSessionId: entry.subagentSessionId,
+				content: [{ type: "text", text: promptText }],
+				replaying: binding.replaying,
+			};
+			binding.sink.onSubagentMessage?.(promptMsg);
+			entry.childSink.onMessage?.({
+				senderSessionId: binding.gen.slot.sessionId,
+				recipientSessionId: entry.subagentSessionId,
+				content: [{ type: "text", text: promptText }],
+				replaying: binding.replaying,
+			});
+		}
+		const out = extractAcpToolOutput(update, this.name);
+		if (out.output && out.output !== entry.lastOutput) {
+			const delta = out.output.startsWith(entry.lastOutput) ? out.output.slice(entry.lastOutput.length) : out.output;
+			entry.lastOutput = out.output;
+			if (delta && !binding.replaying) entry.childSink.onTextDelta(delta);
+		}
+		if (update.status === "completed" || update.status === "failed") {
+			const terminalState = update.status === "failed" ? "failed" : "completed";
+			entry.info = {
+				...entry.info,
+				state: {
+					state: terminalState,
+					...(out.error ? { error: { message: out.error } } : {}),
+				},
+			};
+			entry.childSink.onState(entry.info);
+			const summary = out.error ?? out.output ?? "";
+			if (summary) {
+				binding.sink.onSubagentMessage?.({
+					senderSessionId: entry.subagentSessionId,
+					recipientSessionId: binding.gen.slot.sessionId,
+					content: [{ type: "text", text: summary }],
+					replaying: binding.replaying,
+				});
+			}
+			bridgedTaskCalls.delete(id);
+		}
+		return true;
+	}
+
+	/**
+	 * ACP `subagent_update`: the first one announces a child session on `parentSessionId`;
+	 * later ones patch its labels/state. The host returns the sink that owns that child's
+	 * transcript; nested announcements recurse through the child sink.
+	 */
+	private handleSubagentUpdate(binding: AcpTurnBinding, update: Record<string, any>, parentSessionId: string): void {
+		const slot = binding.gen.slot;
+		const childSessionId = typeof update.sessionId === "string" ? update.sessionId : "";
+		if (!childSessionId) return;
+		const merged = mergeSubagentInfo(slot.subagentInfo.get(childSessionId), update, parentSessionId, binding.replaying);
+		slot.subagentInfo.set(childSessionId, merged);
+		if (merged.capabilities?.cancel) slot.subagentCancel.add(childSessionId);
+		else slot.subagentCancel.delete(childSessionId);
+		let childSink = slot.subagentSinks.get(childSessionId);
+		if (!childSink) {
+			const parentSink = parentSessionId === slot.sessionId ? binding.sink : slot.subagentSinks.get(parentSessionId);
+			childSink = parentSink?.onSubagentSpawned?.(merged);
+			if (!childSink) return;
+			slot.subagentSinks.set(childSessionId, childSink);
+			// The card for a root-level child lives in the transcript of the turn that
+			// announced it. Keep that owner so a later turn on the same connection does not
+			// swallow the child's prompt/reply messages.
+			if (parentSessionId === slot.sessionId) binding.gen.rootChildOwner.set(childSessionId, binding);
+		}
+		childSink.onState(merged);
+		this.noteChildState(binding.gen);
+	}
+
+	private async handlePermissionRequest(binding: AcpTurnBinding, params: AcpPermissionRequestParams): Promise<unknown> {
+		const { sink, gen } = binding;
+		const slot = gen.slot;
+		if (!sink.supportsApproval || typeof sink.onApprovalRequest !== "function") {
+			return formatAcpPermissionResponse(params, "cancel");
+		}
+		const controller = gen.connection.createQuestionController();
+		if (controller.signal.aborted) {
+			gen.connection.finishQuestionController(controller);
+			return formatAcpPermissionResponse(params, "cancel");
+		}
+		const requestId = `acp-perm-${++this.approvalSeq}`;
+		const toolCall = params.toolCall ?? {};
+		const toolName = extractAcpToolName(toolCall);
+		const toolArgs = extractAcpToolArgs(toolCall);
+		const childSessionId =
+			typeof params.sessionId === "string" && params.sessionId !== slot.sessionId ? params.sessionId : undefined;
+		const childInfo = childSessionId ? slot.subagentInfo.get(childSessionId) : undefined;
+		const decision = await new Promise<"approve" | "edit" | "deny" | "cancel">((resolve) => {
+			const done = (value: "approve" | "edit" | "deny" | "cancel") => {
+				controller.signal.removeEventListener("abort", onAbort);
+				gen.pendingApprovals.delete(requestId);
+				resolve(value);
+			};
+			const onAbort = () => done("cancel");
+			controller.signal.addEventListener("abort", onAbort, { once: true });
+			gen.pendingApprovals.set(requestId, { params, resolve: done });
+			sink.onApprovalRequest!(requestId, toolName, toolArgs, {
+				...(Array.isArray(params.options) ? { suggestions: params.options } : {}),
+				...(childSessionId
+					? {
+							subagentSessionId: childSessionId,
+							...(childInfo?.title || childInfo?.description
+								? { subagentTitle: childInfo.title ?? childInfo.description }
+								: {}),
+						}
+					: {}),
+			});
+		});
+		gen.connection.finishQuestionController(controller);
+		return formatAcpPermissionResponse(params, decision);
+	}
+
+	private async handleAcpRequest(binding: AcpTurnBinding, request: AcpServerRequest): Promise<unknown> {
+		const { sink, gen } = binding;
+		if (request.method === "elicitation/create") {
+			const isAsync = request.params?._meta?.codex?.delivery === "async";
+			const controller = gen.connection.createQuestionController();
+			if (!isAsync) {
+				try {
+					return await handleAcpElicitationRequest(request.params, sink, controller);
+				} finally {
+					gen.connection.finishQuestionController(controller);
+				}
+			}
+			let resolveOutcome!: (outcome: { replyText: string | null }) => void;
+			const pending = new Promise<{ replyText: string | null }>((resolve) => {
+				resolveOutcome = resolve;
+			});
+			binding.pendingAsyncElicitations.add(pending);
+			try {
+				const { questions, schema, result } = await askAcpElicitationQuestions(request.params, sink, controller);
+				if (result === null || (typeof result === "object" && !Array.isArray(result))) {
+					resolveOutcome({ replyText: null });
+					return { action: "cancel" };
+				}
+				if (binding.promptInFlight) {
+					resolveOutcome({ replyText: null });
+					return { action: "accept", content: acpElicitationContent(questions, schema, result) };
+				}
+				const replyText = formatAcpQuestionAnswersText(questions, result).trim();
+				resolveOutcome({ replyText: replyText || null });
+				// The original `session/prompt` already returned; cancel the async elicitation so the
+				// adapter does not launch an untracked background steering turn, and let our prompt loop
+				// send the follow-up `session/prompt` on this connection instead.
+				return { action: "cancel" };
+			} finally {
+				binding.pendingAsyncElicitations.delete(pending);
+				gen.connection.finishQuestionController(controller);
+			}
+		}
+		if (request.method === "session/request_permission") {
+			return this.handlePermissionRequest(binding, request.params as AcpPermissionRequestParams);
+		}
+		const custom = await this.onCustomRequest(request, {
+			connection: gen.connection,
+			sessionId: gen.slot.sessionId,
+			sink,
+		});
+		if (custom.handled) return custom.result;
+		throw new AcpRpcError(`Unsupported ${this.acpLabel} request: ${request.method}`, -32601);
+	}
+
+	private cancelIdleGrace(gen: AcpGeneration): void {
+		if (!gen.idleTimer) return;
+		clearTimeout(gen.idleTimer);
+		gen.idleTimer = null;
+	}
+
+	private noteChildState(gen: AcpGeneration): void {
+		if (gen.released || gen.active || gen.slot.state !== "draining") return;
+		if (gen.slot.liveChildSessions().length > 0) {
+			this.cancelIdleGrace(gen);
+			return;
+		}
+		this.armIdleGrace(gen);
+	}
+
+	private armIdleGrace(gen: AcpGeneration): void {
+		if (gen.idleTimer || gen.released) return;
+		const ms = acpSubagentIdleGraceMs();
+		if (ms <= 0) {
+			void this.releaseGeneration(gen, "idle-end");
+			return;
+		}
+		gen.idleTimer = setTimeout(() => {
+			gen.idleTimer = null;
+			void this.releaseGeneration(gen, "idle-end");
+		}, ms);
+		gen.idleTimer.unref?.();
+	}
+
+	/**
+	 * Close a generation. Idempotent; `slot.release()` is still the single close point.
+	 * Forced closes with live children notify the host so the rows become `unknown`.
+	 */
+	private releaseGeneration(gen: AcpGeneration, reason: AcpSessionReleaseReason): Promise<void> {
+		if (gen.releasePromise) return gen.releasePromise;
+		gen.released = true;
+		this.cancelIdleGrace(gen);
+		const slot = gen.slot;
+		const hadLive = slot.liveChildSessions().length > 0;
+		const sink = gen.active?.sink ?? gen.last?.sink;
+		slot.seal();
+		gen.releasePromise = slot
+			.release(reason, async () => {
+				const connection = slot.connection;
+				for (const entry of gen.pendingApprovals.values()) entry.resolve("cancel");
+				gen.pendingApprovals.clear();
+				if ((reason === "abort" || reason === "dispose") && connection && slot.sessionId) {
+					await connection.settleRequests();
+					await connection.cancel(slot.sessionId, this.cancelMode);
+				}
+				if (connection) await connection.stop();
+				// Same lifetime as the connection: codex's loopback model proxy is closed here,
+				// not per prompt, so background children keep working during a drain.
+				await this.afterRunCleanup().catch(() => undefined);
+			})
+			.then(() => {
+				if (this.gen === gen) this.gen = null;
+				const closeReason =
+					reason === "turn-end" ||
+					reason === "idle-end" ||
+					reason === "abort" ||
+					reason === "dispose" ||
+					reason === "connection-lost" ||
+					reason === "superseded"
+						? reason
+						: null;
+				if (!gen.closeNotified && closeReason && (hadLive || reason === "idle-end")) {
+					gen.closeNotified = true;
+					sink?.onSubagentClosed?.(closeReason);
+				}
+			});
+		return gen.releasePromise;
+	}
 	/** Optional cleanup hook invoked after each `sendPrompt` run settles. */
 	protected async afterRunCleanup(): Promise<void> {}
 
@@ -1309,39 +1568,45 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 
 	private stopRun(run: ActiveAcpRun): Promise<void> {
 		if (run.stopped) return run.stopped;
-		const slot = run.slot;
-		run.stopped = slot.release(run.cancelled ? "abort" : "turn-end", async () => {
-			const connection = slot.connection;
-			if (run.cancelled && connection) {
-				for (const entry of run.pendingApprovals.values()) entry.resolve("cancel");
-				run.pendingApprovals.clear();
-				await connection.settleRequests();
-				if (slot.sessionId) await connection.cancel(slot.sessionId, this.cancelMode);
-			}
-			if (connection) await connection.stop();
-			await run.done;
-		});
+		// Draining: the prompt is over but the connection must stay alive for its children.
+		if (run.draining) return Promise.resolve();
+		const gen = run.gen;
+		if (!gen) {
+			// A one-shot replay owns no generation.
+			run.stopped = run.slot.release(run.cancelled ? "abort" : "replay-end", async () => {
+				await run.slot.connection?.stop();
+				await run.done;
+			});
+			return run.stopped;
+		}
+		run.stopped = this.releaseGeneration(gen, run.cancelled ? "abort" : "turn-end").then(() => run.done);
 		return run.stopped;
 	}
 
+	/** True while native children on the current connection still run (ACP drain). */
+	override hasLiveSubagents(): boolean {
+		return this.slot.liveChildSessions().length > 0;
+	}
+
 	/**
-	 * Cancel one native child session on the active run's connection (ACP `session/cancel`
-	 * with the child's `sessionId`). The protocol only permits this while the child
-	 * advertised `capabilities.cancel`; the parent turn and siblings keep running.
+	 * Cancel one native child session on the live connection (ACP `session/cancel` with the
+	 * child's `sessionId`). The protocol only permits this while the child advertised
+	 * `capabilities.cancel`; the parent turn and siblings keep running. It also works
+	 * during a drain, when no host turn is active.
 	 */
 	override async cancelSubagent(sessionId: string): Promise<boolean> {
-		const run = this.active;
-		if (!run || run.cancelled || !sessionId) return false;
-		if (!run.slot.subagentCancel.has(sessionId)) return false;
+		const gen = this.gen;
+		if (this.disposed || !sessionId || !gen || gen.released || !gen.slot.connection) return false;
+		if (!gen.slot.subagentCancel.has(sessionId)) return false;
 		// The protocol requires pending permission requests of the cancelled session to be
 		// answered with the `cancelled` outcome; resolve them before the engine drops them.
-		for (const [requestId, entry] of run.pendingApprovals) {
+		for (const [requestId, entry] of gen.pendingApprovals) {
 			if (entry.params.sessionId === sessionId) {
-				run.pendingApprovals.delete(requestId);
+				gen.pendingApprovals.delete(requestId);
 				entry.resolve("cancel");
 			}
 		}
-		await run.slot.connection!.cancel(sessionId, this.cancelMode);
+		await gen.slot.connection.cancel(sessionId, this.cancelMode);
 		return true;
 	}
 
@@ -1374,7 +1639,7 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		const run: ActiveAcpRun = {
 			slot: this.slot,
 			cancelled: false,
-			pendingApprovals: new Map(),
+			draining: false,
 			done: new Promise<void>((resolve) => {
 				finish = resolve;
 			}),
@@ -1483,14 +1748,33 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 	}
 
 	async abort(): Promise<void> {
-		if (!this.active) return;
-		this.active.cancelled = true;
-		await this.stopRun(this.active);
+		if (this.active?.gen) {
+			this.active.cancelled = true;
+			await this.stopRun(this.active);
+			return;
+		}
+		const gen = this.gen;
+		if (gen && !gen.released) {
+			// Explicit stop with no host turn (a drain): take the whole connection down.
+			await this.releaseGeneration(gen, "abort");
+			return;
+		}
+		if (this.active) {
+			// One-shot replay.
+			await this.slot.release("abort", async () => {
+				await this.slot.connection?.stop();
+			});
+		}
 	}
 
 	async dispose(): Promise<void> {
 		this.disposed = true;
-		await this.abort();
+		if (this.active) this.active.cancelled = true;
+		const gen = this.gen;
+		if (gen) {
+			await this.releaseGeneration(gen, "dispose");
+			return;
+		}
 		// A connection can outlive `active` only if a previous close failed; make dispose final.
 		await this.slot.release("dispose", async () => {
 			await this.slot.connection?.stop();

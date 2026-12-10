@@ -1182,6 +1182,167 @@ describe("AcpAgentDriver", () => {
 		expect(onSubagentMessage).toHaveBeenCalledTimes(2);
 	});
 
+	it("keeps the connection while a native child runs and reuses it for the next prompt", async () => {
+		const promptIds: number[] = [];
+		const child = makeFakeChild((msg) => {
+			if (msg.method === "initialize") return { protocolVersion: 1, agentCapabilities: { loadSession: true } };
+			if (msg.method === "session/new") return { sessionId: "root-1" };
+			if (msg.method === "session/cancel") return {};
+			if (msg.method === "session/prompt") {
+				promptIds.push(msg.id);
+				if (promptIds.length === 1) {
+					child.emitUpdate(
+						{
+							sessionUpdate: "subagent_update",
+							sessionId: "child-1",
+							title: "Background",
+							capabilities: { cancel: {} },
+							state: { state: "running" },
+						},
+						"root-1",
+					);
+				}
+				return { stopReason: "end_turn" };
+			}
+			return undefined;
+		});
+		spawnMock.mockReturnValueOnce(child);
+
+		const childSink = makeSubagentSink();
+		const firstMessage = vi.fn();
+		const first = makeSink({
+			onSubagentSpawned: vi.fn().mockReturnValue(childSink),
+			onSubagentMessage: firstMessage,
+		} as Partial<AgentEventSink>);
+		const driver = new TestAcpDriver(process.cwd());
+		await driver.sendPrompt("first", undefined, first as unknown as AgentEventSink);
+
+		expect(first.onTurnComplete).toHaveBeenCalledTimes(1);
+		expect(driver.hasLiveSubagents()).toBe(true);
+		expect(child.stop).not.toHaveBeenCalled();
+
+		const secondMessage = vi.fn();
+		const second = makeSink({
+			onSubagentMessage: secondMessage,
+			onSubagentClosed: vi.fn(),
+		} as Partial<AgentEventSink>);
+		await driver.sendPrompt("second", undefined, second as unknown as AgentEventSink);
+		expect(spawnMock).toHaveBeenCalledTimes(1);
+		const prompts = child.messages.filter((m) => m.method === "session/prompt");
+		expect(prompts).toHaveLength(2);
+		expect(prompts[1].params.sessionId).toBe("root-1");
+
+		// The child keeps streaming after both parent turns and still reaches its sink.
+		child.emitUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "late" } }, "child-1");
+		expect(childSink.onTextDelta).toHaveBeenCalledWith("late");
+		// A root-level card message belongs to the turn that announced the child, not to the
+		// turn that happens to be running when it arrives.
+		child.emitUpdate(
+			{
+				sessionUpdate: "session_message",
+				senderSessionId: "child-1",
+				recipientSessionId: "root-1",
+				content: [{ type: "text", text: "background done" }],
+			},
+			"root-1",
+		);
+		expect(firstMessage).toHaveBeenCalled();
+		expect(secondMessage).not.toHaveBeenCalled();
+		expect(driver.hasLiveSubagents()).toBe(true);
+
+		await driver.dispose();
+		expect(driver.hasLiveSubagents()).toBe(false);
+		expect(second.onSubagentClosed).toHaveBeenCalledWith("dispose");
+	});
+
+	it("closes a drained connection after the last child goes idle once the grace is over", async () => {
+		const previous = process.env.KEEL_ACP_SUBAGENT_IDLE_GRACE_MS;
+		process.env.KEEL_ACP_SUBAGENT_IDLE_GRACE_MS = "0";
+		try {
+			const child = makeFakeChild((msg) => {
+				if (msg.method === "initialize") return { protocolVersion: 1, agentCapabilities: { loadSession: true } };
+				if (msg.method === "session/new") return { sessionId: "root-1" };
+				if (msg.method === "session/prompt") {
+					child.emitUpdate(
+						{ sessionUpdate: "subagent_update", sessionId: "child-1", state: { state: "running" } },
+						"root-1",
+					);
+					return { stopReason: "end_turn" };
+				}
+				return undefined;
+			});
+			spawnMock.mockReturnValueOnce(child);
+			const sink = makeSink({
+				onSubagentSpawned: vi.fn().mockReturnValue(makeSubagentSink()),
+				onSubagentClosed: vi.fn(),
+			} as Partial<AgentEventSink>);
+			const driver = new TestAcpDriver(process.cwd());
+			await driver.sendPrompt("run", undefined, sink as unknown as AgentEventSink);
+			expect(driver.hasLiveSubagents()).toBe(true);
+
+			child.emitUpdate(
+				{ sessionUpdate: "subagent_update", sessionId: "child-1", state: { state: "idle", stopReason: "end_turn" } },
+				"root-1",
+			);
+			await vi.waitFor(() => expect(sink.onSubagentClosed).toHaveBeenCalledWith("idle-end"));
+			expect(driver.hasLiveSubagents()).toBe(false);
+		} finally {
+			if (previous === undefined) delete process.env.KEEL_ACP_SUBAGENT_IDLE_GRACE_MS;
+			else process.env.KEEL_ACP_SUBAGENT_IDLE_GRACE_MS = previous;
+		}
+	});
+
+	it("allows cancelling a child during a drain and a new prompt cancels the idle grace", async () => {
+		const previous = process.env.KEEL_ACP_SUBAGENT_IDLE_GRACE_MS;
+		process.env.KEEL_ACP_SUBAGENT_IDLE_GRACE_MS = "60000";
+		try {
+			const child = makeFakeChild((msg) => {
+				if (msg.method === "initialize") return { protocolVersion: 1, agentCapabilities: { loadSession: true } };
+				if (msg.method === "session/new") return { sessionId: "root-1" };
+				if (msg.method === "session/cancel") return {};
+				if (msg.method === "session/prompt") {
+					child.emitUpdate(
+						{
+							sessionUpdate: "subagent_update",
+							sessionId: "child-1",
+							capabilities: { cancel: {} },
+							state: { state: "running" },
+						},
+						"root-1",
+					);
+					return { stopReason: "end_turn" };
+				}
+				return undefined;
+			});
+			spawnMock.mockReturnValueOnce(child);
+			const sink = makeSink({
+				onSubagentSpawned: vi.fn().mockReturnValue(makeSubagentSink()),
+			} as Partial<AgentEventSink>);
+			const driver = new TestAcpDriver(process.cwd());
+			await driver.sendPrompt("run", undefined, sink as unknown as AgentEventSink);
+
+			expect(await driver.cancelSubagent("child-1")).toBe(true);
+			expect(child.messages.filter((m) => m.method === "session/cancel").map((m) => m.params.sessionId)).toEqual([
+				"child-1",
+			]);
+
+			// The child goes idle and the grace arms; a new prompt must reuse the process
+			// rather than wait for the reaper or spawn a second one.
+			child.emitUpdate(
+				{ sessionUpdate: "subagent_update", sessionId: "child-1", state: { state: "idle", stopReason: "end_turn" } },
+				"root-1",
+			);
+			const second = makeSink();
+			await driver.sendPrompt("again", undefined, second as unknown as AgentEventSink);
+			expect(spawnMock).toHaveBeenCalledTimes(1);
+			expect(driver.hasLiveSubagents()).toBe(true);
+			await driver.dispose();
+		} finally {
+			if (previous === undefined) delete process.env.KEEL_ACP_SUBAGENT_IDLE_GRACE_MS;
+			else process.env.KEEL_ACP_SUBAGENT_IDLE_GRACE_MS = previous;
+		}
+	});
+
 	it("rebuilds replayed child history without replaying the root transcript", async () => {
 		const childSink = makeSubagentSink();
 		const onSubagentSpawned = vi.fn().mockReturnValue(childSink);

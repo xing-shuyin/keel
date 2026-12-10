@@ -120,14 +120,23 @@ export interface ActiveUniversalTurn {
 
 /**
  * 本层只负责把合成结果当场落进会话，不另写第二套「哪些调用没结果」的规则。
+ *
+ * `skipToolCallIds` 用于仍在跑的原子代理合成卡：连接还活着，结果稍后由子会话送来，
+ * 收尾时写 `interrupted` 会把「还在跑」误报成「已中断」。
  */
-export function closeOrphanToolCalls(conv: UniversalConversation, turnStartId?: string): number {
+export function closeOrphanToolCalls(
+	conv: UniversalConversation,
+	turnStartId?: string,
+	skipToolCallIds?: ReadonlySet<string>,
+): number {
 	// 只扫**本回合**（从本轮 assistant 消息到转录末尾）：历史回合的孤儿不在每次收尾时重扫——
 	// 把陈年结果补在转录末尾会破坏「调用后面紧跟结果」的配对语义（重建上下文尤其敏感），
 	// 历史数据交给前端判 `interrupted` 兜底（#1113）。
 	const start = turnStartId ? conv.messages.findIndex((m) => m.id === turnStartId) : -1;
 	if (start < 0) return 0;
-	const dangling = findDanglingToolCalls(conv.messages.slice(start));
+	const dangling = findDanglingToolCalls(conv.messages.slice(start)).filter(
+		(call) => !skipToolCallIds?.has(call.toolCallId),
+	);
 	if (dangling.length === 0) return 0;
 	const text = danglingToolResultText("interrupted");
 	for (const call of dangling) {

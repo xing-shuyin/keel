@@ -29,8 +29,12 @@ const SESSION = join(ROOT, "server", "universal", "universal-session.ts");
  * 统计本体在 acp-subagent-runtime.ts。
  * 2026-12-09：ACP 压缩生命周期映射到现有横幅/摘要卡（+127），5525 → 5652。
  * 压缩卡与横幅本来就是本会话的回合 UI 投影，和流式消息/工具卡同一层；没有新存储。
+ * 2026-12-10：P2-4 有界 drain（+98），5652 → 5750。父回合收尾是否 settle 取决于
+ * driver 的 `hasLiveSubagents()`；可达性从回合身份改为连接身份（guardSink 分流）；
+ * 子代理卡必须能在 finalize 之后继续落结果。这些都是回合收尾/事件分发的语义本身，
+ * 没有对应的新域文件可挂；驱动侧复用连接的状态已在 acp-driver.ts。
  */
-const BUDGET = 5652;
+const BUDGET = 5750;
 
 function lines(path: string): number {
 	// 与 `wc -l` 同口径（只数换行），文档里的基线数字才对得上。
