@@ -1725,10 +1725,9 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		// Keepalive: a normal turn leaves the conversation's connection open (the next turn
 		// reuses it, and background children keep running). Only an explicit stop takes the
 		// process down. A close already started by `finishTurn` (dead connection) is awaited.
-		run.stopped =
-			run.cancelled
-				? this.releaseGeneration(gen, "abort").then(() => run.done)
-				: (gen.releasePromise ?? run.done).then(() => run.done);
+		run.stopped = run.cancelled
+			? this.releaseGeneration(gen, "abort").then(() => run.done)
+			: (gen.releasePromise ?? run.done).then(() => run.done);
 		return run.stopped;
 	}
 

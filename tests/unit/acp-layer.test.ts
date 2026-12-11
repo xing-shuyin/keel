@@ -1004,7 +1004,10 @@ describe("AcpAgentDriver", () => {
 		expect(driver.hasLiveSubagents()).toBe(true);
 
 		// 父回合返回之后，后台子会话的文本继续流进它自己的 sink。
-		child.emitUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "still working" } }, "child-keep");
+		child.emitUpdate(
+			{ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "still working" } },
+			"child-keep",
+		);
 		await vi.waitFor(() => expect(childSink.onTextDelta).toHaveBeenCalledWith("still working"));
 
 		// 没有活动回合时，后台子代理的审批请求也要能送到宿主并回答。
