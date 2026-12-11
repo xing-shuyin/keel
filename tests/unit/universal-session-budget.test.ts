@@ -45,8 +45,14 @@ const SESSION = join(ROOT, "server", "universal", "universal-session.ts");
  * 判据从 `instanceof ClaudeCodeDriver` 改成引擎身份（claude 现在跑 ACP 驱动，那个 instanceof 永不命中，
  * 整条提示是死分支），并补一条「首次发消息会静默 npm i -g 适配器」的说明。提示属于会话装配，
  * 拆出去得把 emitNotice 与 disposed 判据一起搬，收益不抵成本。
+ *
+ * 2026-12-12：ACP 连接改为跨回合保活（+98），5664 → 5762。
+ * 原生子代理可能在父回合结束后继续跑，所以「子会话/审批回调按连接可达、而不是按本轮 current」
+ * 与「回合收尾时仍有活子代理则不 settle」必须挂在 sink 装配与 finalizeTurn 这一层：两处都在
+ * 本文件的会话装配/回合收尾里，拆到 `acp-subagent-runtime.ts` 得把 sink、pendingApproval 与
+ * finalizeTurn 的时序一起反向导出，反而更难维护。子代理状态本体仍在 `acp-subagent-runtime.ts`。
  */
-const BUDGET = 5664;
+const BUDGET = 5762;
 
 function lines(path: string): number {
 	// 与 `wc -l` 同口径（只数换行），文档里的基线数字才对得上。

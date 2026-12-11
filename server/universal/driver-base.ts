@@ -211,6 +211,13 @@ export interface AgentEventSink {
 	onSubagentReset?(): void;
 
 	/**
+	 * The engine connection that owned native children is gone. A forced close (abort,
+	 * dispose, connection lost, superseded) leaves children that were still running in an
+	 * unknown state; a normal turn end never fires this — the connection outlives the turn.
+	 */
+	onSubagentClosed?(reason: "abort" | "dispose" | "connection-lost" | "superseded"): void;
+
+	/**
 	 * Explicit opt-in for permission prompts. A `typeof onApprovalRequest === "function"`
 	 * check is not reliable here: the session wraps the sink in a Proxy whose `get` trap
 	 * returns a function for *every* key, so a sink without approval wiring would still
@@ -291,6 +298,13 @@ export abstract class BaseAgentDriver {
 	async cancelSubagent?(_sessionId: string): Promise<boolean> {
 		return false;
 	}
+
+	/**
+	 * True while engine-native children on the current connection still run. The host uses
+	 * it at turn end to keep the child rows live instead of marking them unknown; the
+	 * connection itself stays open regardless. Drivers without native subagents return false.
+	 */
+	hasLiveSubagents?(): boolean;
 
 	/**
 	 * Replay a persisted session's native subagent history without starting a prompt turn.

@@ -1,12 +1,15 @@
 /**
  * 一条 ACP 连接的**生命周期槽**：连接、引擎会话 id、原生子会话的活性事实，全归它。
  *
- * 为什么单独一层：今天这三样都挂在一次 `sendPrompt()` 的闭包里，回合结束就没有地址可查，
- * 宿主只能靠「把子行标成 unknown」收场。槽把「回合」与「连接」拆开，给以后的跨回合复用
- * 留一个唯一的状态位；`release(reason)` 是唯一关闭点。
+ * 为什么单独一层：这三样若挂在一次 `sendPrompt()` 的闭包里，回合结束就没有地址可查，
+ * 宿主只能靠「把子行标成 unknown」收场。槽把「回合」与「连接」拆开；`release(reason)`
+ * 是唯一关闭点。
  *
- * 跨回合保活（曾经预留的 `draining`）**没有接上**：回合结束一律 `release("turn-end")` 关连接。
- * 要接的话请连状态机与关闭条件一起改，别只把一个进不去的状态加回类型里。
+ * **连接寿命 = 对话寿命**：回合正常结束不关连接，`idle` 就是保活态（下一个回合直接复用
+ * 同一条连接与进程，见 `acp-driver.ts` 的 `reusableGeneration()`）。只有四种情况会关：
+ * 显式 `abort`、对话 `dispose`、连接意外断开（`connection-lost`）、被新引擎会话取代
+ * （`superseded`）。因此这里**不设**一个单独的 `draining` 状态：那会是一个回合结束后
+ * 永远进不去的旁路；关闭条件由上面四个入口显式回答。
  *
  * 本文件只做状态与所有权，不负责 `session/new` / `session/load` 的协商，也不发 RPC。
  */
@@ -19,7 +22,16 @@ export type AcpSessionSlotState = "closed" | "opening" | "idle" | "prompting";
 /** 当前引擎会话怎么来的：新建 / `session/load` 重放 / `session/resume` 复用。 */
 export type AcpSessionOrigin = "none" | "fresh" | "replayed" | "reused";
 
-export type AcpSessionReleaseReason = "turn-end" | "abort" | "dispose" | "replay-end" | "superseded";
+export type AcpSessionReleaseReason = "abort" | "dispose" | "connection-lost" | "replay-end" | "superseded";
+
+/** ACP `subagent_update.state` says the child is still working, or has not reported yet. */
+export function isLiveAcpSubagent(info: AgentSubagentInfo): boolean {
+	// A child announced by `session/load` is history: its `running` state is what the
+	// recording said, not something this connection is executing right now.
+	if (info.replaying) return false;
+	const state = info.state?.state;
+	return !state || state === "running" || state === "requires_action";
+}
 
 export class AcpSessionSlot {
 	state: AcpSessionSlotState = "closed";
@@ -42,11 +54,9 @@ export class AcpSessionSlot {
 	private sealed: { promise: Promise<void>; resolve: () => void } | null = null;
 
 	/**
-	 * The prompt settled; the generation is on its way out. Call it **before** any callback
-	 * that may start the next turn (`onTurnComplete` / `onError`): the host drains its
-	 * follow-up queue from there, before `sendPrompt()` reaches its own `finally`. Without
-	 * this marker, `whenClosed()` cannot tell "close is imminent" from "nothing happening"
-	 * and `beginOpen()` would race the release in the same tick.
+	 * A close is starting: `closeBarrier()` resolves when it finishes. Called by the single
+	 * close path (`release` in the driver) before the connection is torn down, so a new
+	 * generation started in the same tick waits instead of racing `beginOpen()`.
 	 */
 	seal(): void {
 		if (this.state === "closed" || this.sealed) return;
@@ -103,6 +113,26 @@ export class AcpSessionSlot {
 	/** The `session/prompt` request settled; the connection itself is still open. */
 	endPrompt(): void {
 		if (this.state === "prompting") this.state = "idle";
+	}
+
+	/**
+	 * Native children this connection still owns work for. Replayed children are history,
+	 * not live work — the host must not keep rows open for them.
+	 */
+	liveChildSessions(): string[] {
+		const live: string[] = [];
+		for (const [sessionId, info] of this.subagentInfo) {
+			if (isLiveAcpSubagent(info)) live.push(sessionId);
+		}
+		return live;
+	}
+
+	/** The single source for "may this connection still be doing native-subagent work?". */
+	hasLiveSubagents(): boolean {
+		for (const info of this.subagentInfo.values()) {
+			if (isLiveAcpSubagent(info)) return true;
+		}
+		return false;
 	}
 
 	clearChildren(): void {
