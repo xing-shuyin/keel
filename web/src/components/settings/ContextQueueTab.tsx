@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { FiPlus, FiX } from "react-icons/fi";
 import { useT } from "../../i18n";
+import { bareModelId, canonicalModelKey } from "../../model-key";
 import { formatTokenDraft, parseTokenInput } from "../../token-input";
-import type { UiSettingsState } from "../../types";
+import type { ModelInfo, UiSettingsState } from "../../types";
 import { HintTip } from "../HintTip";
 import { FieldRow } from "./FieldRow";
 import { ToggleRow } from "./ToggleRow";
@@ -16,9 +17,11 @@ type ContextSlice = Pick<
 export function ContextQueueTab({
 	settings,
 	onPatch,
+	models,
 }: {
 	settings: ContextSlice;
 	onPatch: (patch: Partial<ContextSlice>) => void;
+	models: ModelInfo[];
 }) {
 	const t = useT();
 	const [retryDraft, setRetryDraft] = useState<string>(String(settings.retryMaxAttempts ?? 6));
@@ -37,6 +40,32 @@ export function ContextQueueTab({
 
 	const [newCapModel, setNewCapModel] = useState<string>("");
 	const [newCapTokens, setNewCapTokens] = useState<string>("");
+	const modelGroups = useMemo(() => {
+		const groups = new Map<string, Array<{ key: string; label: string }>>();
+		for (const model of models) {
+			if (model.enabled === false) continue;
+			const bareId = bareModelId(model.id, model.provider);
+			const key = canonicalModelKey(model.provider, model.id);
+			const rows = groups.get(model.provider) ?? [];
+			rows.push({ key, label: model.name ? `${model.name} (${bareId})` : bareId });
+			groups.set(model.provider, rows);
+		}
+		return [...groups.entries()]
+			.sort(([a], [b]) => a.localeCompare(b))
+			.map(([provider, rows]) => ({
+				provider,
+				rows: rows.sort((a, b) => a.label.localeCompare(b.label)),
+			}));
+	}, [models]);
+	const showManualModel = models.length === 0;
+	const addOverride = () => {
+		const id = newCapModel.trim();
+		const n = parseTokenInput(newCapTokens);
+		if (!id || n <= 0) return;
+		onPatch({ softCapByModel: { ...settings.softCapByModel, [id]: n } });
+		setNewCapModel("");
+		setNewCapTokens("");
+	};
 
 	return (
 		<>
@@ -65,13 +94,33 @@ export function ContextQueueTab({
 					<HintTip text={t("softCapByModelHint")} />
 				</div>
 				<div className="set-preset-save">
-					<input
-						className="set-input"
-						placeholder={t("softCapModelId")}
-						value={newCapModel}
-						maxLength={200}
-						onChange={(e) => setNewCapModel(e.target.value)}
-					/>
+					{showManualModel ? (
+						<input
+							className="set-input"
+							placeholder={t("softCapModelId")}
+							value={newCapModel}
+							maxLength={200}
+							onChange={(e) => setNewCapModel(e.target.value)}
+						/>
+					) : (
+						<select
+							className="set-input"
+							aria-label={t("softCapModelId")}
+							value={newCapModel}
+							onChange={(e) => setNewCapModel(e.target.value)}
+						>
+							<option value="">{t("softCapSelectModel")}</option>
+							{modelGroups.map((group) => (
+								<optgroup key={group.provider} label={group.provider}>
+									{group.rows.map((row) => (
+										<option key={row.key} value={row.key}>
+											{row.label}
+										</option>
+									))}
+								</optgroup>
+							))}
+						</select>
+					)}
 					<input
 						className="set-input"
 						type="text"
@@ -79,26 +128,14 @@ export function ContextQueueTab({
 						value={newCapTokens}
 						onChange={(e) => setNewCapTokens(e.target.value)}
 						onKeyDown={(e) => {
-							if (e.key === "Enter" && newCapModel.trim() && parseTokenInput(newCapTokens) > 0) {
-								const n = parseTokenInput(newCapTokens);
-								onPatch({ softCapByModel: { ...settings.softCapByModel, [newCapModel.trim()]: n } });
-								setNewCapModel("");
-								setNewCapTokens("");
-							}
+							if (e.key === "Enter" && newCapModel.trim() && parseTokenInput(newCapTokens) > 0) addOverride();
 						}}
 					/>
 					<button
 						type="button"
 						className="set-save-btn"
 						disabled={!newCapModel.trim() || parseTokenInput(newCapTokens) <= 0}
-						onClick={() => {
-							const id = newCapModel.trim();
-							const n = parseTokenInput(newCapTokens);
-							if (!id || n <= 0) return;
-							onPatch({ softCapByModel: { ...settings.softCapByModel, [id]: n } });
-							setNewCapModel("");
-							setNewCapTokens("");
-						}}
+						onClick={addOverride}
 					>
 						<FiPlus /> {t("softCapAdd")}
 					</button>

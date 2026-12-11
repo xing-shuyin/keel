@@ -1109,6 +1109,7 @@
 		"softCapByModel": "모델별 재정의",
 		"softCapByModelHint": "모델별 임계값(provider/id, 예: xai/grok-4). 전체 값보다 우선.",
 		"softCapModelId": "모델 provider/id",
+		"softCapSelectModel": "Select a model",
 		"softCapAdd": "추가",
 		"softCapRemove": "삭제",
 		"softCapMarker": "압축 임계값",

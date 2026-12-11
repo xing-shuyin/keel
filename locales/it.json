@@ -1109,6 +1109,7 @@
 		"softCapByModel": "Override per modello",
 		"softCapByModelHint": "Soglia per modello (provider/id, es. xai/grok-4); prevale sul valore globale.",
 		"softCapModelId": "Modello provider/id",
+		"softCapSelectModel": "Select a model",
 		"softCapAdd": "Aggiungi",
 		"softCapRemove": "Rimuovi",
 		"softCapMarker": "soglia",

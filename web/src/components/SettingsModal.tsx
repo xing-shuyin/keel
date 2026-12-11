@@ -110,6 +110,7 @@ function LoadedSettingsModal({
 	onSoundChange,
 	tts,
 	onTtsChange,
+	models,
 	themes,
 	currentTheme,
 	onThemeChange,
@@ -515,7 +516,7 @@ function LoadedSettingsModal({
 											onOpenPresetShare={setPresetShareFor}
 										/>
 									)}
-									{tab === "context" && <ContextQueueTab settings={settings} onPatch={setPartial} />}
+									{tab === "context" && <ContextQueueTab settings={settings} onPatch={setPartial} models={models} />}
 									{tab === "quick-ask" && <QuickAskSettings settings={settings} onChange={setPartial} />}
 									{tab === "scheduler" && (
 										<SchedulerPanel

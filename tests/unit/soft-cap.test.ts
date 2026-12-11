@@ -65,6 +65,18 @@ describe("effectiveSoftCap", () => {
 		expect(effectiveSoftCap(0, {}, "x")).toBe(0);
 		expect(effectiveSoftCap(300000, {}, null)).toBe(300000);
 	});
+	it("旧配置 provider 大小写写错时，唯一匹配仍生效", () => {
+		expect(effectiveSoftCap(0, { "stepplan/step-5": 400000 }, "StepPlan/step-5")).toBe(400000);
+		expect(effectiveSoftCap(0, { "StepPlan/step-5": 400000 }, "stepplan/step-5")).toBe(400000);
+	});
+	it("精确匹配优先；大小写匹配有歧义时回退全局", () => {
+		expect(effectiveSoftCap(300000, { "StepPlan/step-5": 400000, "stepplan/step-5": 180000 }, "StepPlan/step-5")).toBe(
+			400000,
+		);
+		expect(effectiveSoftCap(300000, { "StepPlan/step-5": 400000, "stepplan/step-5": 180000 }, "STEPPLAN/STEP-5")).toBe(
+			300000,
+		);
+	});
 });
 
 describe("softCapToReserve", () => {

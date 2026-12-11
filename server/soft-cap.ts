@@ -1,4 +1,5 @@
 import { DEFAULT_COMPACTION_SETTINGS } from "@earendil-works/pi-coding-agent";
+import { resolveSoftCapOverride } from "../packages/keel/src/soft-cap-match.js";
 
 export const DEFAULT_COMPACTION_RESERVE_TOKENS = DEFAULT_COMPACTION_SETTINGS.reserveTokens;
 
@@ -59,8 +60,8 @@ export function effectiveSoftCap(
 	modelId: string | null | undefined,
 ): number {
 	if (modelId) {
-		const per = byModel?.[modelId.trim()];
-		if (per !== undefined && per > 0) return per;
+		const per = resolveSoftCapOverride(byModel, modelId);
+		if (per !== undefined) return per;
 	}
 	return globalCap > 0 ? globalCap : 0;
 }

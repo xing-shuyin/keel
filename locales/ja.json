@@ -1109,6 +1109,7 @@
 		"softCapByModel": "モデル別設定",
 		"softCapByModelHint": "モデルごとのしきい値（provider/id、例：xai/grok-4）。全体設定より優先。",
 		"softCapModelId": "モデル provider/id",
+		"softCapSelectModel": "Select a model",
 		"softCapAdd": "追加",
 		"softCapRemove": "削除",
 		"softCapMarker": "圧縮しきい値",

@@ -309,6 +309,7 @@ export function AppModals({
 				<Suspense fallback={null}>
 					<SettingsModal
 						chat={chat}
+						models={chat.models}
 						terminal={terminal}
 						initialSection={settingsInitialSection}
 						onSwitchToTerminal={() => {

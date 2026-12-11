@@ -1109,6 +1109,7 @@
 		"softCapByModel": "Réglages par modèle",
 		"softCapByModelHint": "Seuil par modèle (provider/id, p. ex. xai/grok-4) ; prime sur la valeur globale.",
 		"softCapModelId": "Modèle provider/id",
+		"softCapSelectModel": "Select a model",
 		"softCapAdd": "Ajouter",
 		"softCapRemove": "Supprimer",
 		"softCapMarker": "seuil",

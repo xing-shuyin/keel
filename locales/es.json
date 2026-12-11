@@ -1109,6 +1109,7 @@
 		"softCapByModel": "Ajustes por modelo",
 		"softCapByModelHint": "Umbral por modelo (provider/id, p. ej. xai/grok-4); prevalece sobre el valor global.",
 		"softCapModelId": "Modelo provider/id",
+		"softCapSelectModel": "Select a model",
 		"softCapAdd": "Añadir",
 		"softCapRemove": "Eliminar",
 		"softCapMarker": "umbral",

@@ -1109,6 +1109,7 @@
 		"softCapByModel": "Modell-Overrides",
 		"softCapByModelHint": "Schwelle pro Modell (provider/id, z.B. xai/grok-4); schlägt den globalen Wert.",
 		"softCapModelId": "Modell provider/id",
+		"softCapSelectModel": "Select a model",
 		"softCapAdd": "Hinzufügen",
 		"softCapRemove": "Entfernen",
 		"softCapMarker": "Kompressionsschwelle",

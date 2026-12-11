@@ -1109,6 +1109,7 @@
 		"softCapByModel": "Ajustes por modelo",
 		"softCapByModelHint": "Limite por modelo (provider/id, p. ex. xai/grok-4); prevalece sobre o valor global.",
 		"softCapModelId": "Modelo provider/id",
+		"softCapSelectModel": "Select a model",
 		"softCapAdd": "Adicionar",
 		"softCapRemove": "Remover",
 		"softCapMarker": "limite",

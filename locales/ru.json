@@ -1109,6 +1109,7 @@
 		"softCapByModel": "Настройки по моделям",
 		"softCapByModelHint": "Порог для модели (provider/id, напр. xai/grok-4); важнее глобального значения.",
 		"softCapModelId": "Модель provider/id",
+		"softCapSelectModel": "Select a model",
 		"softCapAdd": "Добавить",
 		"softCapRemove": "Удалить",
 		"softCapMarker": "порог",

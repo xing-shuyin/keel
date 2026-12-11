@@ -1105,6 +1105,7 @@
 	"softCapByModel": "按模型覆盖",
 	"softCapByModelHint": "针对特定模型（provider/id，如 xai/grok-4）单独设阈值，优先于上面的全局值。",
 	"softCapModelId": "模型 provider/id",
+	"softCapSelectModel": "选择模型",
 	"softCapAdd": "添加",
 	"softCapRemove": "删除",
 	"softCapMarker": "压缩阈值",

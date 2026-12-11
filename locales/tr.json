@@ -1109,6 +1109,7 @@
 		"softCapByModel": "Model başına geçersiz kılma",
 		"softCapByModelHint": "Belirli modeller (provider/id, örn. xai/grok-4) için ayrı eşik belirler; yukarıdaki global değere göre önceliklidir.",
 		"softCapModelId": "Model provider/id",
+		"softCapSelectModel": "Select a model",
 		"softCapAdd": "Ekle",
 		"softCapRemove": "Sil",
 		"softCapMarker": "sıkıştırma eşiği",

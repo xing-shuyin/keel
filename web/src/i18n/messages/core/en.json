@@ -1105,6 +1105,7 @@
 	"softCapByModel": "Per-model overrides",
 	"softCapByModelHint": "Threshold per model (provider/id, e.g. xai/grok-4); wins over the global value above.",
 	"softCapModelId": "Model provider/id",
+	"softCapSelectModel": "Select a model",
 	"softCapAdd": "Add",
 	"softCapRemove": "Remove",
 	"softCapMarker": "soft cap",

@@ -1,6 +1,7 @@
 import { estimateTokens } from "@earendil-works/pi-coding-agent";
 import type { ContextCategory, ContextCategoryUsage, UiState } from "../../protocol.js";
 import { contextUsagePercent } from "../../context-usage-percent.js";
+import { resolveSoftCapOverride } from "../../soft-cap-match.js";
 
 /**
  * `AgentSession.getSessionStats()` 的窄面：只声明快照真的用到的字段。
@@ -245,7 +246,7 @@ export function statsOfSession(
 		const m = (source as { model?: { provider?: unknown; id?: unknown } }).model;
 		const modelId =
 			m && typeof m.provider === "string" && typeof m.id === "string" ? `${m.provider}/${m.id}` : undefined;
-		const per = modelId ? softCapSettings.softCapByModel?.[modelId.trim()] : undefined;
+		const per = modelId ? resolveSoftCapOverride(softCapSettings.softCapByModel, modelId) : undefined;
 		const globalCap = softCapSettings.softCapTokens ?? 0;
 		const cap = per !== undefined && per > 0 ? per : globalCap > 0 ? globalCap : 0;
 		softCapField = { softCap: cap > 0 ? cap : null };

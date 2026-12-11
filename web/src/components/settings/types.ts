@@ -4,6 +4,7 @@ import type { TtsSettings } from "../../tts";
 import type {
 	CommandDef,
 	DshPermissionOption,
+	ModelInfo,
 	RemoteMcpServer,
 	RemoteSkillSummary,
 	SchedulerTaskView,
@@ -47,6 +48,7 @@ export interface SettingsTerminalBridge {
 
 export interface SettingsModalProps {
 	initialSection?: "plugins";
+	models: ModelInfo[];
 	chat: {
 		settings: UiSettingsState | null;
 		plugins: UiPluginInfo[];
