@@ -55,6 +55,8 @@ export interface AcpSubagentRuntimeHost {
 	flushSnapshot(): void;
 	scheduleThrottledSnapshot(forceFull?: boolean): void;
 	releaseUiBridge(convId: string): void;
+	/** Wake `wait_all` when a native child settles (it may settle after its parent turn). */
+	notifySubagentWaitListeners?(): void;
 }
 
 export function acpSubagentConversationId(sessionId: string): string {
@@ -443,6 +445,8 @@ export function createAcpSubagentSink(
 				if (card && !card.replied) card.finish(lastText || undefined, flags.error);
 				assistantMsg = null;
 				lastText = "";
+				// A background child may settle after its parent turn ended; wake any waiter.
+				session.notifySubagentWaitListeners?.();
 			}
 		},
 		onTextDelta: (delta) => {
@@ -658,8 +662,12 @@ export function removeAcpSubagentConversations(session: AcpSubagentRuntimeHost, 
 	session.flushSnapshot();
 }
 
-/** The turn ended while a native child still streamed: do not present it as live. */
-export function markAcpSubagentDescendantsUnknown(session: AcpSubagentRuntimeHost, rootConvId: string): void {
+/** The connection closed while a native child still streamed: do not present it as live. */
+export function markAcpSubagentDescendantsUnknown(
+	session: AcpSubagentRuntimeHost,
+	rootConvId: string,
+	reason?: string,
+): void {
 	const descendants = new Set<string>();
 	let changed = true;
 	while (changed) {
@@ -680,6 +688,7 @@ export function markAcpSubagentDescendantsUnknown(session: AcpSubagentRuntimeHos
 		conv.subagentStreaming = false;
 		conv.subagentState = "unknown";
 		conv.subagentUnknown = true;
+		if (reason) conv.subagentError = reason;
 		conv.updatedAt = Date.now();
 		touched = true;
 	}

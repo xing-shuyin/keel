@@ -152,24 +152,31 @@ describe("PiAcpDriver · 独立 ACP 引擎（id: pi-acp）", () => {
 		expect(sink.onTextDelta).toHaveBeenCalledWith("done");
 	});
 
-	it("模型与思考档位在下一轮开会话时落到 session/set_model 与 session/set_mode", async () => {
-		const { driver, turn } = setup();
+	it("模型与思考档位在下一轮落到 session/set_model 与 session/set_mode（复用同一条连接）", async () => {
+		const { driver, turn, children } = setup();
 		await turn();
 
-		// ACP 连接每轮一份：空闲时只记意图，落点是下一轮的 configureSession。
+		// ACP 连接跨回合保活：模型/档位在空闲时只记意图，下一轮复用同一进程时由 configureSession 落地。
 		await driver.setModel("pi-acp/magpie/auto/seaglass-alpha-free");
 		driver.setThinkingLevel("high");
-		const { child } = await turn();
+		await turn();
+		// 第二回合没有新起进程：set_model / set_mode 落在第一轮那条连接上。
+		expect(spawnMock).toHaveBeenCalledTimes(1);
+		const child = children[0];
 		expect(child.messages.find((m) => m.method === "session/set_model")?.params?.modelId).toBe(
 			"magpie/auto/seaglass-alpha-free",
 		);
-		expect(child.messages.find((m) => m.method === "session/set_mode")?.params?.modeId).toBe("high");
+		// 第一轮已发过默认档位，取最后一条才是本轮落下的 high。
+		expect(child.messages.filter((m) => m.method === "session/set_mode").at(-1)?.params?.modeId).toBe("high");
 
 		// 越界档位不往外发，回落到默认（pi-acp 的 modes 里没有 off）。
 		driver.setThinkingLevel("off");
 		expect(driver.getSupportedThinkingLevels()).not.toContain("off");
-		const after = await turn();
-		expect(after.child.messages.find((m) => m.method === "session/set_mode")?.params?.modeId).toBe("medium");
+		await turn();
+		const modes = child.messages.filter((m) => m.method === "session/set_mode");
+		expect(modes.at(-1)?.params?.modeId).toBe("medium");
+		expect(spawnMock).toHaveBeenCalledTimes(1);
+		await driver.dispose();
 	});
 
 	it("开题前的 agent_message_chunk（pi-acp 的启动横幅）不进 transcript，开题后的回答正常流出", async () => {

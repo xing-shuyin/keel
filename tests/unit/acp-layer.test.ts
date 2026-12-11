@@ -925,7 +925,7 @@ describe("AcpAgentDriver", () => {
 		expect(meta.usage.contextWindow).toBe(200_000);
 	});
 
-	it("在 onTurnComplete 里立刻开下一回合时，等上一连接关闭后再开新连接", async () => {
+	it("在 onTurnComplete 里立刻开下一回合时复用同一条连接（不重起进程）", async () => {
 		const children: Array<ReturnType<typeof makeFakeChild>> = [];
 		spawnMock.mockImplementation(() => {
 			const child = makeFakeChild((msg) => {
@@ -954,7 +954,122 @@ describe("AcpAgentDriver", () => {
 		expect(firstSink.onError).not.toHaveBeenCalled();
 		expect(secondSink.onError).not.toHaveBeenCalled();
 		expect(secondSink.onTurnComplete).toHaveBeenCalledTimes(1);
-		expect(children).toHaveLength(2);
+		// 连接寿命 = 对话寿命：第二回合复用第一回合的进程，不再 initialize / session/new。
+		expect(children).toHaveLength(1);
+		const methods = children[0].messages.map((m) => m.method);
+		expect(methods.filter((m) => m === "initialize")).toHaveLength(1);
+		expect(methods.filter((m) => m === "session/new")).toHaveLength(1);
+		expect(methods.filter((m) => m === "session/prompt")).toHaveLength(2);
+		await driver.dispose();
+	});
+
+	it("回合结束不关连接：后台子代理的流量与审批在回合后仍然可达", async () => {
+		let pendingPromptId: number | undefined;
+		const child = makeFakeChild((msg) => {
+			if (msg.method === "initialize") return { protocolVersion: 1, agentCapabilities: { loadSession: true } };
+			if (msg.method === "session/new") return { sessionId: "root-keep" };
+			if (msg.method === "session/prompt") {
+				pendingPromptId = msg.id;
+				// 父回合返回前公告一个仍在跑的子代理。
+				child.emitUpdate(
+					{
+						sessionUpdate: "subagent_update",
+						sessionId: "child-keep",
+						title: "Background",
+						state: { state: "running" },
+					},
+					"root-keep",
+				);
+				return { stopReason: "end_turn" };
+			}
+			if (msg.method === "session/cancel") return {};
+			return undefined;
+		});
+		spawnMock.mockReturnValueOnce(child);
+
+		const childSink = makeSubagentSink();
+		const onApprovalRequest = vi.fn();
+		const onSubagentClosed = vi.fn();
+		const sink = makeSink({
+			onSubagentSpawned: vi.fn().mockReturnValue(childSink),
+			onApprovalRequest,
+			onSubagentClosed,
+			supportsApproval: true,
+		} as Partial<AgentEventSink>);
+		const driver = new TestAcpDriver(process.cwd());
+		await driver.sendPrompt("run", undefined, sink as unknown as AgentEventSink);
+
+		// 回合结束、连接仍开：子代理的行必须还算活着。
+		expect(child.kill).not.toHaveBeenCalled();
+		expect(driver.hasLiveSubagents()).toBe(true);
+
+		// 父回合返回之后，后台子会话的文本继续流进它自己的 sink。
+		child.emitUpdate(
+			{ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "still working" } },
+			"child-keep",
+		);
+		await vi.waitFor(() => expect(childSink.onTextDelta).toHaveBeenCalledWith("still working"));
+
+		// 没有活动回合时，后台子代理的审批请求也要能送到宿主并回答。
+		child.emitJson({
+			id: 777,
+			method: "session/request_permission",
+			params: {
+				sessionId: "child-keep",
+				toolCall: { toolCallId: "t1", title: "bash", rawInput: { command: "ls" } },
+				options: [
+					{ optionId: "allow", kind: "allow_once", name: "Allow" },
+					{ optionId: "deny", kind: "reject_once", name: "Deny" },
+				],
+			},
+		});
+		await vi.waitFor(() => expect(onApprovalRequest).toHaveBeenCalled());
+		const requestId = onApprovalRequest.mock.calls[0][0] as string;
+		expect(await driver.respondApproval(requestId, "approve")).toBe(true);
+		await vi.waitFor(() =>
+			expect(child.messages.some((m) => m.id === 777 && m.result?.outcome?.optionId === "allow")).toBe(true),
+		);
+
+		// 子代理自己收口后不再算活；连接依然开着。
+		child.emitUpdate(
+			{ sessionUpdate: "subagent_update", sessionId: "child-keep", state: { state: "idle", stopReason: "end_turn" } },
+			"root-keep",
+		);
+		await vi.waitFor(() => expect(driver.hasLiveSubagents()).toBe(false));
+		expect(child.kill).not.toHaveBeenCalled();
+		expect(onSubagentClosed).not.toHaveBeenCalled();
+
+		// 对话关闭（dispose）才是回收点。
+		await driver.dispose();
+		expect(driver.hasLiveSubagents()).toBe(false);
+	});
+
+	it("强制关闭仍活着的子代理时通知宿主（行标 unknown 的依据）", async () => {
+		const child = makeFakeChild((msg) => {
+			if (msg.method === "initialize") return { protocolVersion: 1, agentCapabilities: { loadSession: true } };
+			if (msg.method === "session/new") return { sessionId: "root-abort" };
+			if (msg.method === "session/prompt") {
+				child.emitUpdate(
+					{ sessionUpdate: "subagent_update", sessionId: "child-abort", state: { state: "running" } },
+					"root-abort",
+				);
+				return { stopReason: "end_turn" };
+			}
+			if (msg.method === "session/cancel") return {};
+			return undefined;
+		});
+		spawnMock.mockReturnValueOnce(child);
+
+		const onSubagentClosed = vi.fn();
+		const sink = makeSink({ onSubagentClosed } as Partial<AgentEventSink>);
+		const driver = new TestAcpDriver(process.cwd());
+		await driver.sendPrompt("run", undefined, sink as unknown as AgentEventSink);
+		expect(driver.hasLiveSubagents()).toBe(true);
+
+		// 没有活动回合时显式 stop：整条连接收掉，宿主据此把子行标 unknown。
+		await driver.abort();
+		expect(onSubagentClosed).toHaveBeenCalledWith("abort");
+		expect(driver.hasLiveSubagents()).toBe(false);
 	});
 
 	it("把 ACP 压缩生命周期转给压缩回调，不再落到 onCustomUpdate", async () => {

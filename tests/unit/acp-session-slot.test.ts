@@ -54,7 +54,7 @@ describe("AcpSessionSlot", () => {
 			await gate;
 		});
 
-		const a = slot.release("turn-end", close);
+		const a = slot.release("superseded", close);
 		const b = slot.release("abort", close);
 		expect(close).toHaveBeenCalledTimes(1);
 		expect(slot.lastReleaseReason).toBe("abort");
@@ -106,7 +106,7 @@ describe("AcpSessionSlot", () => {
 		// 关闭开始前也不能抢跑开新连接。
 		expect(() => slot.beginOpen("fresh")).toThrow(/not closed/);
 
-		const closing = slot.release("turn-end", () => gate);
+		const closing = slot.release("superseded", () => gate);
 		await Promise.resolve();
 		expect(nextOpened).toBe(false);
 		releaseClose();
@@ -126,10 +126,30 @@ describe("AcpSessionSlot", () => {
 		slot.attachConnection(fakeConnection);
 		slot.opened("s");
 		await expect(
-			slot.release("turn-end", async () => {
+			slot.release("superseded", async () => {
 				throw new Error("stop failed");
 			}),
 		).rejects.toThrow("stop failed");
 		expect(slot).toMatchObject({ state: "closed", connection: null, sessionId: "" });
+	});
+
+	it("活性判据只认真正在跑的子会话：running/requires_action 算活，重放/终态不算", () => {
+		const slot = new AcpSessionSlot();
+		slot.beginOpen("fresh");
+		slot.attachConnection(fakeConnection);
+		slot.opened("root");
+		slot.subagentInfo.set("running", { ...info("running"), state: { state: "running" } });
+		slot.subagentInfo.set("waiting", { ...info("waiting"), state: { state: "requires_action" } });
+		slot.subagentInfo.set("idle", { ...info("idle"), state: { state: "idle", stopReason: "end_turn" } });
+		slot.subagentInfo.set("replayed", { ...info("replayed"), state: { state: "running" }, replaying: true });
+		expect(slot.liveChildSessions().sort()).toEqual(["running", "waiting"]);
+		expect(slot.hasLiveSubagents()).toBe(true);
+
+		slot.clearChildren();
+		slot.subagentInfo.set("idle", { ...info("idle"), state: { state: "idle" } });
+		expect(slot.hasLiveSubagents()).toBe(false);
+		// 没有 state 的公告按「还没报」算活（与 ACP patch 语义一致）。
+		slot.subagentInfo.set("fresh", info("fresh"));
+		expect(slot.liveChildSessions()).toEqual(["fresh"]);
 	});
 });

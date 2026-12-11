@@ -411,6 +411,62 @@ describe("Universal Agent 底座体系单测", () => {
 			session.dispose();
 		});
 
+		it("回合结束时仍有活的原生子代理：子行保持运行，连接强制关闭才转 unknown", async () => {
+			let lastSink: AgentEventSink | undefined;
+			class KeepaliveChildDriver extends MockAgentDriver {
+				override async createSession() {
+					return "root-keep";
+				}
+
+				override hasLiveSubagents(): boolean {
+					return true;
+				}
+
+				override async sendPrompt(_prompt: string, _attachments: any, sink: AgentEventSink): Promise<void> {
+					lastSink = sink;
+					sink.onSubagentSpawned?.({
+						sessionId: "child-keep",
+						parentSessionId: "root-keep",
+						title: "Background",
+						state: { state: "running" },
+					});
+					// 父回合返回，但子代理仍在跑：连接保活，子行不能在本回合收尾时被标 unknown。
+					sink.onTurnComplete({});
+				}
+			}
+
+			const sent: ServerMessage[] = [];
+			const session = new UniversalSession({
+				clientId: "test-keepalive-child",
+				cwd: tempDir,
+				send: (msg) => sent.push(msg),
+				store: new UniversalSessionStore(tempDir),
+				driver: new KeepaliveChildDriver(tempDir),
+			});
+			await session.prompt("start");
+
+			const childFrame = sent
+				.filter((m) => m.type === "conversations")
+				.map((m) => m as Extract<ServerMessage, { type: "conversations" }>)
+				.filter((m) => m.conversations.some((c) => c.id === "acp-sa-child-keep"))
+				.at(-1);
+			expect(childFrame?.conversations.find((c) => c.id === "acp-sa-child-keep")).toMatchObject({
+				isStreaming: true,
+			});
+
+			// 连接被强制关闭（abort/dispose）：此时才标 unknown 并附原因。
+			lastSink?.onSubagentClosed?.("abort");
+			const afterClose = sent
+				.filter((m) => m.type === "conversations")
+				.map((m) => m as Extract<ServerMessage, { type: "conversations" }>)
+				.at(-1);
+			expect(afterClose?.conversations.find((c) => c.id === "acp-sa-child-keep")).toMatchObject({
+				isStreaming: false,
+			});
+
+			session.dispose();
+		});
+
 		it("中止或异常结束回合时，原生 ACP 子代理同步停止转圈", async () => {
 			let resolveRun: (() => void) | undefined;
 			class AbortableNativeSubagentDriver extends MockAgentDriver {
