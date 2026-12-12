@@ -51,8 +51,12 @@ const SESSION = join(ROOT, "server", "universal", "universal-session.ts");
  * 与「回合收尾时仍有活子代理则不 settle」必须挂在 sink 装配与 finalizeTurn 这一层：两处都在
  * 本文件的会话装配/回合收尾里，拆到 `acp-subagent-runtime.ts` 得把 sink、pendingApproval 与
  * finalizeTurn 的时序一起反向导出，反而更难维护。子代理状态本体仍在 `acp-subagent-runtime.ts`。
+ *
+ * 2026-12-12：活性判据收成 `driver.liveSubagentSessionIds()` 一条（-4），5762 → 5758。
+ * 原来这里有第二份「谁还在跑」的算法（遍历会话表看 subagentStreaming 拼 `sa-` 卡 id），
+ * 与驱动侧的槽判据各算一次；现在同一份列表同时决定「保活哪些行」与「哪些合成卡不算孤儿」。
  */
-const BUDGET = 5762;
+const BUDGET = 5758;
 
 function lines(path: string): number {
 	// 与 `wc -l` 同口径（只数换行），文档里的基线数字才对得上。

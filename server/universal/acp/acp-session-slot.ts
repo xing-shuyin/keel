@@ -7,9 +7,12 @@
  *
  * **连接寿命 = 对话寿命**：回合正常结束不关连接，`idle` 就是保活态（下一个回合直接复用
  * 同一条连接与进程，见 `acp-driver.ts` 的 `reusableGeneration()`）。只有四种情况会关：
- * 显式 `abort`、对话 `dispose`、连接意外断开（`connection-lost`）、被新引擎会话取代
- * （`superseded`）。因此这里**不设**一个单独的 `draining` 状态：那会是一个回合结束后
- * 永远进不去的旁路；关闭条件由上面四个入口显式回答。
+ * 显式 `abort`（含被取消的回合）、对话 `dispose`、连接意外断开（`connection-lost`）、
+ * 被新引擎会话取代（`superseded`）。因此这里**不设**一个单独的 `draining` 状态：那会是
+ * 一个回合结束后永远进不去的旁路；关闭条件由上面四个入口显式回答。
+ *
+ * 活性只有 `liveChildSessions()` 一个出口（槽 → 驱动 → 宿主同一条链路）：
+ * 「谁还活着」不在这里之外再算第二份。
  *
  * 本文件只做状态与所有权，不负责 `session/new` / `session/load` 的协商，也不发 RPC。
  */
@@ -24,13 +27,25 @@ export type AcpSessionOrigin = "none" | "fresh" | "replayed" | "reused";
 
 export type AcpSessionReleaseReason = "abort" | "dispose" | "connection-lost" | "replay-end" | "superseded";
 
-/** ACP `subagent_update.state` says the child is still working, or has not reported yet. */
-export function isLiveAcpSubagent(info: AgentSubagentInfo): boolean {
+/**
+ * 多久没有新帧就不算「还在跑」。没有这条，一个只被公告过、之后再也不更新的幽灵子代理会
+ * 永久算活：回合收尾不肯 settle、孤儿调用不肯收、连接也永远没有回收的理由。
+ */
+export const ACP_SUBAGENT_STALE_MS = 15 * 60_000;
+
+/** ACP `subagent_update.state` says the child is still working, and it reported recently enough to believe. */
+export function isLiveAcpSubagent(
+	info: AgentSubagentInfo,
+	lastSeenAt: number,
+	now = Date.now(),
+	staleAfterMs = ACP_SUBAGENT_STALE_MS,
+): boolean {
 	// A child announced by `session/load` is history: its `running` state is what the
 	// recording said, not something this connection is executing right now.
 	if (info.replaying) return false;
 	const state = info.state?.state;
-	return !state || state === "running" || state === "requires_action";
+	if (state && state !== "running" && state !== "requires_action") return false;
+	return now - lastSeenAt < staleAfterMs;
 }
 
 export class AcpSessionSlot {
@@ -44,6 +59,8 @@ export class AcpSessionSlot {
 	readonly subagentSinks = new Map<string, AgentSubagentSink>();
 	/** Last announced labels/state per native child. */
 	readonly subagentInfo = new Map<string, AgentSubagentInfo>();
+	/** Last frame time per native child; the staleness clock of `isLiveAcpSubagent` lives with the info. */
+	readonly subagentSeenAt = new Map<string, number>();
 	/** Native children that advertised `capabilities.cancel`. */
 	readonly subagentCancel = new Set<string>();
 	/** Diagnostics: why the last generation was closed. */
@@ -115,29 +132,33 @@ export class AcpSessionSlot {
 		if (this.state === "prompting") this.state = "idle";
 	}
 
-	/**
-	 * Native children this connection still owns work for. Replayed children are history,
-	 * not live work — the host must not keep rows open for them.
-	 */
-	liveChildSessions(): string[] {
-		const live: string[] = [];
-		for (const [sessionId, info] of this.subagentInfo) {
-			if (isLiveAcpSubagent(info)) live.push(sessionId);
-		}
-		return live;
+	/** 公告/更新一个原生子会话；信息、取消能力与活性时钟只有这一个写入口。 */
+	noteChild(sessionId: string, info: AgentSubagentInfo, now = Date.now()): void {
+		this.subagentInfo.set(sessionId, info);
+		this.subagentSeenAt.set(sessionId, now);
+		if (info.capabilities?.cancel) this.subagentCancel.add(sessionId);
+		else this.subagentCancel.delete(sessionId);
 	}
 
-	/** The single source for "may this connection still be doing native-subagent work?". */
-	hasLiveSubagents(): boolean {
-		for (const info of this.subagentInfo.values()) {
-			if (isLiveAcpSubagent(info)) return true;
+	/**
+	 * Native children this connection still owns work for — the **single** answer to
+	 * "is this connection still doing subagent work?". Replayed children are history, and a
+	 * child that stopped reporting is not work either.
+	 */
+	liveChildSessions(now = Date.now()): string[] {
+		const live: string[] = [];
+		for (const [sessionId, info] of this.subagentInfo) {
+			if (isLiveAcpSubagent(info, this.subagentSeenAt.get(sessionId) ?? Number.NEGATIVE_INFINITY, now)) {
+				live.push(sessionId);
+			}
 		}
-		return false;
+		return live;
 	}
 
 	clearChildren(): void {
 		this.subagentSinks.clear();
 		this.subagentInfo.clear();
+		this.subagentSeenAt.clear();
 		this.subagentCancel.clear();
 	}
 

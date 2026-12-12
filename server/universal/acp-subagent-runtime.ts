@@ -63,6 +63,14 @@ export function acpSubagentConversationId(sessionId: string): string {
 	return `acp-sa-${sessionId}`;
 }
 
+/**
+ * 合成卡片在父转录里的 toolCall id。收尾时「哪些卡还在跑、不能写成 interrupted」用的也是这个
+ * 函数——两处各拼一遍字符串，改一处就会静默对不上。
+ */
+export function acpSubagentCardId(sessionId: string): string {
+	return `sa-${sessionId}`;
+}
+
 /** Text of the ACP `session_message` content blocks the transcript can render today. */
 export function subagentContentText(content: unknown[]): string {
 	const parts: string[] = [];
@@ -109,7 +117,7 @@ export interface AcpSubagentCard {
 	reply(text: string): void;
 	finish(output?: string, error?: string): void;
 	/** The connection ended while the child still ran: settle the card without claiming success. */
-	finishUnknown(): void;
+	finishUnknown(reason?: string): void;
 }
 
 /**
@@ -123,7 +131,7 @@ export function makeAcpSubagentCard(
 	childConvId: string,
 	info: AgentSubagentInfo,
 ): AcpSubagentCard {
-	const cardId = `sa-${info.sessionId}`;
+	const cardId = acpSubagentCardId(info.sessionId);
 	const args: Record<string, unknown> = {
 		action: "spawn",
 		prompt: "",
@@ -178,14 +186,16 @@ export function makeAcpSubagentCard(
 			host.pushResult(result);
 			host.touch();
 		},
-		finishUnknown() {
+		finishUnknown(reason) {
 			if (finished || card.replied) return;
 			finished = true;
+			// 结果未知要给用户一个原因：空结果卡片只会让人以为子代理什么都没做。
+			const text = reason?.trim() ?? "";
 			host.pushResult({
 				id: `t-${cardId}`,
 				role: "toolResult",
 				toolCallId: cardId,
-				content: [],
+				content: text ? [{ type: "text", text }] : [],
 				isError: false,
 				timestamp: Date.now(),
 			});
@@ -616,15 +626,17 @@ export function maybeReplayAcpSubagents(session: AcpSubagentRuntimeHost, convId:
 	session.acpReplay.attempts.add(key);
 	session.acpReplay.inFlight.add(key);
 	const tracked = replay
-		.then((ok) => {
+		.then((outcome) => {
 			session.acpReplay.inFlight.delete(key);
-			if (ok) {
+			if (outcome === "replayed") {
 				session.emitConversations();
 				session.flushSnapshot();
 				return;
 			}
 			session.acpReplay.attempts.delete(key);
-			removeAcpSubagentConversations(session, conv.id);
+			// `skipped` = 活连接/活子行已经是事实源，现有行不能动；只有 `failed`（重放半途失败）
+			// 才是「行是半成品，删掉重来」。两者混成一个 false 就会把活着的子行删掉。
+			if (outcome === "failed") removeAcpSubagentConversations(session, conv.id);
 		})
 		.catch(() => {
 			session.acpReplay.inFlight.delete(key);

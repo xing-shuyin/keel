@@ -360,7 +360,9 @@ describe("ClaudeAcpDriver", () => {
 
 		const replayDriver = new ClaudeAcpDriver(process.cwd(), { acpExecutablePath: "claude-agent-acp" });
 		const replaySink = makeSink();
-		expect(await replayDriver.replaySession("claude-acp-plan", replaySink as unknown as AgentEventSink)).toBe(true);
+		expect(await replayDriver.replaySession("claude-acp-plan", replaySink as unknown as AgentEventSink)).toBe(
+			"replayed",
+		);
 		expect(replaySink.onPlanUpdate).toHaveBeenCalledWith([
 			{ id: "1", content: "Replayed step", status: "in_progress" },
 		]);
