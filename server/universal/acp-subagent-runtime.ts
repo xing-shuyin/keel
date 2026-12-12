@@ -649,6 +649,67 @@ export function maybeReplayAcpSubagents(session: AcpSubagentRuntimeHost, convId:
 	session.acpReplay.promises.set(conv.id, tracked);
 }
 
+/**
+ * 「回合已经结束，但连接还养着原生子代理」时被推迟的结算回调。
+ *
+ * 为什么和卡片放在一起：它们是同一件事的三段——谁还活着（`liveChildSessions`）、谁在等结算、
+ * 结果落在哪张卡上。这份簿记原来挂在宿主的字段里，于是「什么时候把子行标成 unknown」有两个
+ * 记忆点；挪到这里之后，规则只有这一个文件在回答。
+ *
+ * 与 `censusBySession` 同一套：用 WeakMap 挂在宿主持有者上，宿主没了它就没了。
+ */
+type AcpDeferredSettle = (reason?: string) => void;
+
+const deferredSettlesBySession = new WeakMap<AcpSubagentRuntimeHost, Map<string, Set<AcpDeferredSettle>>>();
+
+function deferredSettlesOf(session: AcpSubagentRuntimeHost): Map<string, Set<AcpDeferredSettle>> {
+	let map = deferredSettlesBySession.get(session);
+	if (!map) {
+		map = new Map();
+		deferredSettlesBySession.set(session, map);
+	}
+	return map;
+}
+
+/**
+ * 回合收尾：连接保活时还有活子代理，就别当场结算——它们的结果还会回来。
+ * 没有活子代理就是普通回合结束：当场结算，并把之前攒下的旧回调一起丢掉（它们等的连接已经换了）。
+ */
+export function settleAcpSubagentsAtTurnEnd(
+	session: AcpSubagentRuntimeHost,
+	rootConvId: string,
+	liveChildIds: readonly string[],
+	settle: AcpDeferredSettle | undefined,
+): void {
+	if (!settle) return;
+	if (liveChildIds.length === 0) {
+		settle();
+		deferredSettlesOf(session).delete(rootConvId);
+		return;
+	}
+	const map = deferredSettlesOf(session);
+	let settlers = map.get(rootConvId);
+	if (!settlers) {
+		settlers = new Set();
+		map.set(rootConvId, settlers);
+	}
+	settlers.add(settle);
+}
+
+/** 连接被强制关闭：把所有推迟的结算跑掉（带原因），并清表。重复调用不会重放。 */
+export function runDeferredAcpSettles(session: AcpSubagentRuntimeHost, rootConvId: string, reason?: string): void {
+	const map = deferredSettlesOf(session);
+	const settlers = map.get(rootConvId);
+	if (!settlers) return;
+	map.delete(rootConvId);
+	for (const settle of settlers) settle(reason);
+}
+
+/** 只清不跑：重放 / 重置会重建子行，旧回调不该再往旧卡片里写。 */
+export function dropDeferredAcpSettles(session: AcpSubagentRuntimeHost, rootConvId: string): void {
+	deferredSettlesOf(session).delete(rootConvId);
+}
+
 /** Discard the in-memory children of a conversation before its history is replayed. */
 export function removeAcpSubagentConversations(session: AcpSubagentRuntimeHost, rootConvId: string): void {
 	const remove = new Set<string>();

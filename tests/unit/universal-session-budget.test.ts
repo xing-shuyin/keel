@@ -55,8 +55,11 @@ const SESSION = join(ROOT, "server", "universal", "universal-session.ts");
  * 2026-12-12：活性判据收成 `driver.liveSubagentSessionIds()` 一条（-4），5762 → 5758。
  * 原来这里有第二份「谁还在跑」的算法（遍历会话表看 subagentStreaming 拼 `sa-` 卡 id），
  * 与驱动侧的槽判据各算一次；现在同一份列表同时决定「保活哪些行」与「哪些合成卡不算孤儿」。
+ *
+ * 2026-12-12：「回合结束但子代理还活着」的推迟结算簿记搬到 `acp-subagent-runtime.ts`（-18），
+ * 5758 → 5740。它与卡片、子行是同一件事的三段，跟着卡片走才只有一处规则；宿主侧只剩三个调用点。
  */
-const BUDGET = 5758;
+const BUDGET = 5740;
 
 function lines(path: string): number {
 	// 与 `wc -l` 同口径（只数换行），文档里的基线数字才对得上。

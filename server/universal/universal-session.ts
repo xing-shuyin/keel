@@ -92,13 +92,16 @@ import {
 	acpSubagentCardId,
 	createAcpReplayState,
 	createAcpSubagentSink,
+	dropDeferredAcpSettles,
 	ensureAcpSubagentConversation,
 	getLiveSubagentsCount,
 	makeAcpSubagentCard,
 	markAcpSubagentDescendantsUnknown,
 	noteAcpSubagentTurnEnd,
 	removeAcpSubagentConversations,
+	runDeferredAcpSettles,
 	scheduleAcpReplay,
+	settleAcpSubagentsAtTurnEnd,
 	subagentContentText,
 	type AcpSubagentCard,
 	type AcpSubagentCardHost,
@@ -285,12 +288,6 @@ export class UniversalSession implements DispatchSession {
 	private conversations = new Map<string, UniversalConversation>();
 	private readonly conversationDrivers = new Map<string, BaseAgentDriver>();
 	private readonly activeTurns = new Map<string, ActiveUniversalTurn>();
-	/**
-	 * Settle callbacks for native children that outlived their parent turn; the connection
-	 * staying open keeps them live. A forced connection close settles them so they do not
-	 * look live forever.
-	 */
-	private readonly acpBackgroundSettlers = new Map<string, Set<(reason?: string) => void>>();
 	private readonly conversationAborts = new Map<string, Promise<void>>();
 	/** `session/load` 重放运行态（在途 / 已试 / 待 wait 的 promise / 抖动定时器）单源在 `acp-subagent-runtime.ts`。 */
 	private readonly acpReplay = createAcpReplayState();
@@ -1848,7 +1845,7 @@ export class UniversalSession implements DispatchSession {
 				},
 				onSubagentReset: () => {
 					rootSubagentCards.clear();
-					this.acpBackgroundSettlers.delete(conv.id);
+					dropDeferredAcpSettles(this.acpHost(), conv.id);
 					removeAcpSubagentConversations(this.acpHost(), conv.id);
 				},
 				onSubagentSpawned: (info) => {
@@ -1887,11 +1884,7 @@ export class UniversalSession implements DispatchSession {
 										"Parent turn aborted or conversation closed; subagent result unknown",
 									)
 								: undefined;
-					const settlers = this.acpBackgroundSettlers.get(conv.id);
-					if (settlers) {
-						for (const settle of settlers) settle(why);
-						this.acpBackgroundSettlers.delete(conv.id);
-					}
+					runDeferredAcpSettles(this.acpHost(), conv.id, why);
 					markAcpSubagentDescendantsUnknown(this.acpHost(), conv.id, why);
 				},
 				// Engine permission request (Claude Code `can_use_tool`) -> reuse the same
@@ -2322,19 +2315,8 @@ export class UniversalSession implements DispatchSession {
 		// 原生子代理的活性只有一个来源（驱动 → 槽），回合收尾、孤儿收口、保活结算都用这一份，
 		// 不再另外走会话表再算一遍「谁还在跑」。
 		const liveNativeChildren = turn.driver.liveSubagentSessionIds?.() ?? [];
-		const keepNative = liveNativeChildren.length > 0;
-		if (!keepNative) {
-			turn.settleSubagents?.();
-			this.acpBackgroundSettlers.delete(turn.conv.id);
-		} else if (turn.settleSubagents) {
-			const settle = turn.settleSubagents;
-			let settlers = this.acpBackgroundSettlers.get(turn.conv.id);
-			if (!settlers) {
-				settlers = new Set();
-				this.acpBackgroundSettlers.set(turn.conv.id, settlers);
-			}
-			settlers.add(settle);
-		}
+		// 还有活子代理就把结算推迟，否则当场结算（规则本体在 `acp-subagent-runtime.ts`）。
+		settleAcpSubagentsAtTurnEnd(this.acpHost(), turn.conv.id, liveNativeChildren, turn.settleSubagents);
 		// A terminal frame that never arrived must not leave a banner (or a compaction
 		// gate) behind; the turn is over either way.
 		turn.compaction = undefined;
