@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -92,13 +92,17 @@ describe("UniversalSession 计划显示与交互", () => {
 			{ id: "4", content: "Final check", status: "pending" },
 		]);
 
-		// Flush async disk write by waiting a tick and verifying plans-claude.json
-		await new Promise((r) => setTimeout(r, 50));
+		// 计划文件是串行写队列的投影：等**内容**落定，不是等"50ms 应该够了"。
+		// 固定 sleep 在 CI 的重 shard 里会读到上一次快照（4 步），把「队列还没 flush」误报成
+		// 「删掉的步骤又回来了」——本机/CI 各绿各红就是这么来的。
 		const persistedPath = join(tempDir, "plans-claude.json");
-		expect(existsSync(persistedPath)).toBe(true);
-		const persisted = JSON.parse(readFileSync(persistedPath, "utf8")) as Record<string, { steps: unknown[] }>;
 		const convId = latestState!.conversationId!;
-		expect(persisted[convId]?.steps).toHaveLength(3);
+		const persistedSteps = () => {
+			if (!existsSync(persistedPath)) return null;
+			const raw = JSON.parse(readFileSync(persistedPath, "utf8")) as Record<string, { steps: unknown[] }>;
+			return raw[convId]?.steps ?? null;
+		};
+		await vi.waitFor(() => expect(persistedSteps()).toHaveLength(3), { timeout: 5000 });
 
 		await session.deleteSession(convId);
 		const afterDeleteState = foldSnapshotFrames(messages);
