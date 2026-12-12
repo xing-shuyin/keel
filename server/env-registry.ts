@@ -133,6 +133,7 @@ export const ENV_SPECS: readonly EnvSpec[] = [
 	{ name: "KEEL_SHOW_CONSOLE", scope: "internal" },
 
 	// ── 对外配置（用户/部署方真的要设）──────────────────────────────────────
+	{ name: "KEEL_ACP_IDLE_REAP_MS", scope: "public" },
 	{ name: "PI_CODING_AGENT_DIR", scope: "public" },
 	{ name: "PI_ACP_PI_COMMAND", scope: "public" },
 	{ name: "PI_DESKTOP_FFMPEG", scope: "public" },

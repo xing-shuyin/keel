@@ -8,8 +8,9 @@
  * **连接寿命 = 对话寿命**：回合正常结束不关连接，`idle` 就是保活态（下一个回合直接复用
  * 同一条连接与进程，见 `acp-driver.ts` 的 `reusableGeneration()`）。只有四种情况会关：
  * 显式 `abort`（含被取消的回合）、对话 `dispose`、连接意外断开（`connection-lost`）、
- * 被新引擎会话取代（`superseded`）。因此这里**不设**一个单独的 `draining` 状态：那会是
- * 一个回合结束后永远进不去的旁路；关闭条件由上面四个入口显式回答。
+ * 被新引擎会话取代（`superseded`），以及**空闲到期回收**（`idle-reap`，见
+ * `KEEL_ACP_IDLE_REAP_MS`）。因此这里**不设**一个单独的 `draining` 状态：那会是
+ * 一个回合结束后永远进不去的旁路；关闭条件由上面这几个入口显式回答。
  *
  * 活性只有 `liveChildSessions()` 一个出口（槽 → 驱动 → 宿主同一条链路）：
  * 「谁还活着」不在这里之外再算第二份。
@@ -25,7 +26,8 @@ export type AcpSessionSlotState = "closed" | "opening" | "idle" | "prompting";
 /** 当前引擎会话怎么来的：新建 / `session/load` 重放 / `session/resume` 复用。 */
 export type AcpSessionOrigin = "none" | "fresh" | "replayed" | "reused";
 
-export type AcpSessionReleaseReason = "abort" | "dispose" | "connection-lost" | "replay-end" | "superseded";
+export type AcpSessionReleaseReason =
+	"abort" | "dispose" | "connection-lost" | "idle-reap" | "replay-end" | "superseded";
 
 /**
  * 多久没有新帧就不算「还在跑」。没有这条，一个只被公告过、之后再也不更新的幽灵子代理会

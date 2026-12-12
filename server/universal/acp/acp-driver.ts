@@ -137,6 +137,29 @@ interface AcpTurnBinding {
 	handleRequest(request: AcpServerRequest): Promise<unknown>;
 }
 
+/**
+ * 空闲回收的默认值（10 分钟）：回合结束后连接留着给下一轮复用，但不能留到天荒地老——
+ * adapter 进程（以及 codex 的回环模型代理）是按**对话**常驻的，开 N 个对话就是 N 个进程。
+ * 门槛只有一条：`slot.liveChildSessions()` 为空（后台子代理还在跑就不收，那是保活的本意）。
+ * `0` / `off` / `false` / `no` 关闭；上限 6 小时（防 env 写出超长定时器）。
+ */
+function acpIdleReapMs(): number {
+	const raw = process.env.KEEL_ACP_IDLE_REAP_MS?.trim();
+	if (!raw) return 10 * 60_000;
+	if (/^(off|false|no)$/i.test(raw)) return 0;
+	const value = Number(raw);
+	if (!Number.isFinite(value) || value < 0) return 10 * 60_000;
+	return Math.min(value, 6 * 60 * 60_000);
+}
+
+/** 宿主能收到关闭通知的 reason：空闲回收不该有活子行，重放本来就不通知。 */
+function notifiableCloseReason(
+	reason: AcpSessionReleaseReason,
+): "abort" | "dispose" | "connection-lost" | "superseded" | null {
+	if (reason === "replay-end" || reason === "idle-reap") return null;
+	return reason;
+}
+
 interface BridgedTaskCall {
 	subagentSessionId: string;
 	childSink: AgentSubagentSink;
@@ -420,6 +443,8 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 	private active?: ActiveAcpRun;
 	/** A `sendPrompt` that has started but has not registered its run yet (the stop window). */
 	private starting = false;
+	/** 空闲回收计时器：回合结束、连接仍开且没有活子代理时武装；下一轮/停止/关闭时解除。 */
+	private idleReapTimer: NodeJS.Timeout | null = null;
 	/** Connection/session/child ownership for the current (and next) ACP connection. */
 	private readonly slot = new AcpSessionSlot();
 	/** The live connection generation; null while closed. The conversation owns it. */
@@ -822,6 +847,8 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		if (this.active) throw new Error(`${this.name} is already running`);
 		// 新的一次呈报：上一代遗留的停止请求只属于它自己，不能连坐这一代。
 		this.abortRequested = false;
+		// 这一轮要用连接：先把空闲计时的枪口抬起来，否则回收会和回合开跑抢同一条连接。
+		this.clearIdleReap();
 
 		// 「回合已开始但还没登记 run」的窗口：`abort()` 在这里只置停止标记、不碰连接（这一轮马上要
 		// 复用的就是它，收掉等于把这一轮打回去重起进程）。
@@ -999,6 +1026,9 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 				void this.releaseGeneration(generation_, run.cancelled ? "abort" : "connection-lost");
 			} else if (slot.state !== "idle") {
 				void this.releaseGeneration(generation_, "superseded");
+			} else {
+				// 连接留着：从现在开始算空闲，到期且没有活子代理才收（保活 ≠ 永久驻留）。
+				this.armIdleReap();
 			}
 			try {
 				if (run.cancelled) return;
@@ -1374,6 +1404,39 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		return gen;
 	}
 
+	private clearIdleReap(): void {
+		if (!this.idleReapTimer) return;
+		clearTimeout(this.idleReapTimer);
+		this.idleReapTimer = null;
+	}
+
+	private armIdleReap(): void {
+		this.clearIdleReap();
+		const ms = acpIdleReapMs();
+		if (ms <= 0 || this.disposed) return;
+		this.idleReapTimer = setTimeout(() => {
+			this.idleReapTimer = null;
+			this.reapIdleGeneration();
+		}, ms);
+		this.idleReapTimer.unref?.();
+	}
+
+	/**
+	 * 到期再看一眼：`setTimeout` 只是提醒，真正要不要收由**当下**的状态决定——
+	 * 回合在跑/在起、连接不在 idle 就不收（也不重新计时：下一轮收尾会再武装）；
+	 * 只有「还有活子代理」才续一轮计时，那正是保活的本意。
+	 */
+	private reapIdleGeneration(): void {
+		const gen = this.gen;
+		if (this.disposed || this.active || this.starting) return;
+		if (!gen || gen.released || gen.slot.state !== "idle") return;
+		if (gen.slot.liveChildSessions().length > 0) {
+			this.armIdleReap();
+			return;
+		}
+		void this.releaseGeneration(gen, "idle-reap");
+	}
+
 	/** Close the live generation, if any (new engine session / changed resume target). */
 	private releaseIfLive(reason: AcpSessionReleaseReason): Promise<void> {
 		const gen = this.gen;
@@ -1390,6 +1453,7 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 	private releaseGeneration(gen: AcpGeneration, reason: AcpSessionReleaseReason): Promise<void> {
 		if (gen.releasePromise) return gen.releasePromise;
 		gen.released = true;
+		this.clearIdleReap();
 		const slot = gen.slot;
 		const hadLive = slot.liveChildSessions().length > 0;
 		const sink = gen.active?.sink ?? gen.last?.sink;
@@ -1411,9 +1475,10 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 				// 卡片归属表是这张连接的运行态：连接没了就没有「回合里的卡片」可找回。
 				gen.rootChildOwner.clear();
 				// Only a forced close can leave rows that were live: tell the host why.
-				if (!gen.closeNotified && hadLive && reason !== "replay-end") {
+				const notifyReason = notifiableCloseReason(reason);
+				if (!gen.closeNotified && hadLive && notifyReason) {
 					gen.closeNotified = true;
-					sink?.onSubagentClosed?.(reason);
+					sink?.onSubagentClosed?.(notifyReason);
 				}
 			});
 		return gen.releasePromise;
@@ -1906,6 +1971,7 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 	 *   没有连接时它什么也不做。
 	 */
 	async abort(): Promise<void> {
+		this.clearIdleReap();
 		const run = this.active;
 		if (run) {
 			run.cancelled = true;
@@ -1923,6 +1989,7 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 
 	async dispose(): Promise<void> {
 		this.disposed = true;
+		this.clearIdleReap();
 		await this.abort();
 		// A generation can outlive `abort()` (no run, nothing starting): make dispose final.
 		await this.releaseIfLive("dispose");
