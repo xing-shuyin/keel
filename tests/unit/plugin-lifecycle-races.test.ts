@@ -98,10 +98,13 @@ export default async function(host) {
 `,
 		);
 	});
-	afterEach(() => {
-		manager.dispose();
+	afterEach(async () => {
 		vi.useRealTimers();
+		// 先放行被挂起的激活，再**等**异步拆解跑完。`dispose()` 是 async 的：不 await 就等于让
+		// 插件的清理钩子（以及后台台账）跑到测试边界之外，和下面的 rmSync 赛跑——CI 上偶发
+		// `ENOTEMPTY: directory not empty`（rm 过程中又冒出文件）就是这么来的。
 		state.resume.resolve();
+		await manager.dispose();
 		delete (globalThis as any)[key];
 		rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 	});
