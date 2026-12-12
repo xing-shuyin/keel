@@ -337,7 +337,10 @@ export abstract class BaseAgentDriver {
 
 	setSystemPromptAppendix?(_appendix: string): void {}
 
-	setInternalMcp?(_endpoint: InternalMcpEndpoint | null): void {}
+	// 这两个通道**必须是真可选**（只声明、不给空实现）：宿主按「方法存不存在」判断该走哪条
+	// 运输方式（`if (driver.setInternalTools)`）。给一个空实现会让每个驱动都"支持"进程内
+	// 工具源，于是 HTTP 内部 MCP 分支永远进不去——宿主工具就静默消失了（#1184）。
+	setInternalMcp?(_endpoint: InternalMcpEndpoint | null): void;
 
 	/**
 	 * 进程内宿主工具通道（`setInternalMcp` 之外的同一种投递，换的是运输方式）：
@@ -347,7 +350,7 @@ export abstract class BaseAgentDriver {
 	 * 契约：每轮投递前调用一次，`null` = 这一轮桥接关掉了，引擎必须撤下上一轮的工具（不得留旧值）。
 	 * 清单本身与 HTTP 通道同源（`UniversalSession.buildInternalMcpTools()`），引擎只管装不管筛。
 	 */
-	setInternalTools?(_tools: readonly InternalMcpToolDef[] | null): void {}
+	setInternalTools?(_tools: readonly InternalMcpToolDef[] | null): void;
 
 	getSupportedThinkingLevels?(_modelId?: string): string[] {
 		return [...THINKING_LEVELS];
