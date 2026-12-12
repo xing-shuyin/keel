@@ -39,6 +39,14 @@ export interface AgentCapabilities {
  */
 export type SteerOutcome = "injected" | "idle" | "unsupported";
 
+/**
+ * 历史重放的结论：
+ * - `replayed`：子会话行已从 `session/load` 重建，宿主可以刷新。
+ * - `skipped`：不需要重放（活连接/活子行已经拥有事实，或引擎不支持 load），现有行**不能动**。
+ * - `failed`：重放半途失败，已公告的行是半成品，宿主应该清掉。
+ */
+export type AgentSessionReplayOutcome = "replayed" | "skipped" | "failed";
+
 export interface InternalMcpEndpoint {
 	url: string;
 	token: string;
@@ -300,20 +308,23 @@ export abstract class BaseAgentDriver {
 	}
 
 	/**
-	 * True while engine-native children on the current connection still run. The host uses
-	 * it at turn end to keep the child rows live instead of marking them unknown; the
-	 * connection itself stays open regardless. Drivers without native subagents return false.
+	 * Ids of engine-native children this driver's live connection still runs. The host reads
+	 * this **one** list at turn end: keep those rows (and their synthesized cards) live
+	 * instead of marking them unknown, and skip them when closing orphan tool calls.
+	 * Empty for engines without native subagents.
 	 */
-	hasLiveSubagents?(): boolean;
+	liveSubagentSessionIds?(): string[];
 
 	/**
 	 * Replay a persisted session's native subagent history without starting a prompt turn.
 	 * The sink receives `onSubagentReset` + `onSubagentSpawned` + the children's transcript
 	 * traffic; the root conversation's own history is owned by the host and is not replayed.
-	 * Returns `false` when the engine cannot load sessions or another run is active.
+	 *
+	 * 三态而不是布尔：`skipped`（已经有活连接/活子行，宿主不能动现有行）与 `failed`
+	 * （重放半途失败，宿主应清掉半成品行）对宿主的处置相反，合成一个 `false` 就会误删活行。
 	 */
-	async replaySession?(_sessionId: string, _sink: AgentEventSink): Promise<boolean> {
-		return false;
+	async replaySession?(_sessionId: string, _sink: AgentEventSink): Promise<AgentSessionReplayOutcome> {
+		return "failed";
 	}
 
 	abstract createSession(): Promise<string>;

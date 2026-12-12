@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { AcpSessionSlot } from "../../server/universal/acp/acp-session-slot.js";
+import { ACP_SUBAGENT_STALE_MS, AcpSessionSlot } from "../../server/universal/acp/acp-session-slot.js";
 import type { AgentSubagentInfo } from "../../server/universal/driver-base.js";
 import type { AcpConnection } from "../../server/universal/acp/connection.js";
 
@@ -133,23 +133,26 @@ describe("AcpSessionSlot", () => {
 		expect(slot).toMatchObject({ state: "closed", connection: null, sessionId: "" });
 	});
 
-	it("活性判据只认真正在跑的子会话：running/requires_action 算活，重放/终态不算", () => {
+	it("活性判据只认真正在跑的子会话：running/requires_action 算活，重放/终态/久不更新不算", () => {
 		const slot = new AcpSessionSlot();
 		slot.beginOpen("fresh");
 		slot.attachConnection(fakeConnection);
 		slot.opened("root");
-		slot.subagentInfo.set("running", { ...info("running"), state: { state: "running" } });
-		slot.subagentInfo.set("waiting", { ...info("waiting"), state: { state: "requires_action" } });
-		slot.subagentInfo.set("idle", { ...info("idle"), state: { state: "idle", stopReason: "end_turn" } });
-		slot.subagentInfo.set("replayed", { ...info("replayed"), state: { state: "running" }, replaying: true });
+		slot.noteChild("running", { ...info("running"), state: { state: "running" } });
+		slot.noteChild("waiting", { ...info("waiting"), state: { state: "requires_action" } });
+		slot.noteChild("idle", { ...info("idle"), state: { state: "idle", stopReason: "end_turn" } });
+		slot.noteChild("replayed", { ...info("replayed"), state: { state: "running" }, replaying: true });
 		expect(slot.liveChildSessions().sort()).toEqual(["running", "waiting"]);
-		expect(slot.hasLiveSubagents()).toBe(true);
 
 		slot.clearChildren();
-		slot.subagentInfo.set("idle", { ...info("idle"), state: { state: "idle" } });
-		expect(slot.hasLiveSubagents()).toBe(false);
-		// 没有 state 的公告按「还没报」算活（与 ACP patch 语义一致）。
-		slot.subagentInfo.set("fresh", info("fresh"));
+		slot.noteChild("idle", { ...info("idle"), state: { state: "idle" } });
+		expect(slot.liveChildSessions()).toEqual([]);
+		// 没有 state 的公告按「还没报」算活（与 ACP patch 语义一致）……
+		slot.noteChild("fresh", info("fresh"));
 		expect(slot.liveChildSessions()).toEqual(["fresh"]);
+		// ……但只在那条公告还新鲜时。幽灵子代理不能永远算活，否则回合收尾永远不 settle、
+		// 孤儿调用永远不收、连接也永远等不到回收。
+		const later = Date.now() + ACP_SUBAGENT_STALE_MS;
+		expect(slot.liveChildSessions(later)).toEqual([]);
 	});
 });

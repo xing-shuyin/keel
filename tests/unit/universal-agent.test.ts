@@ -12,7 +12,7 @@ import {
 } from "../../server/universal/index.js";
 import "../../server/markers/index.js";
 import type { ServerMessage } from "../../server/protocol.js";
-import type { AgentEventSink } from "../../server/universal/driver-base.js";
+import type { AgentEventSink, AgentSessionReplayOutcome } from "../../server/universal/driver-base.js";
 import { foldSnapshotFrames } from "../helpers/snapshot-frames.js";
 
 describe("Universal Agent 底座体系单测", () => {
@@ -418,8 +418,8 @@ describe("Universal Agent 底座体系单测", () => {
 					return "root-keep";
 				}
 
-				override hasLiveSubagents(): boolean {
-					return true;
+				override liveSubagentSessionIds(): string[] {
+					return ["child-keep"];
 				}
 
 				override async sendPrompt(_prompt: string, _attachments: any, sink: AgentEventSink): Promise<void> {
@@ -463,6 +463,64 @@ describe("Universal Agent 底座体系单测", () => {
 			expect(afterClose?.conversations.find((c) => c.id === "acp-sa-child-keep")).toMatchObject({
 				isStreaming: false,
 			});
+
+			session.dispose();
+		});
+
+		it("父回合结束后子代理才收口：卡片结果照写转录，且不被收尾写成 interrupted", async () => {
+			let childSink: ReturnType<NonNullable<AgentEventSink["onSubagentSpawned"]>> | undefined;
+			class BackgroundChildDriver extends MockAgentDriver {
+				override async createSession() {
+					return "root-bg";
+				}
+
+				override liveSubagentSessionIds(): string[] {
+					return ["child-bg"];
+				}
+
+				override async sendPrompt(_prompt: string, _attachments: any, sink: AgentEventSink): Promise<void> {
+					childSink = sink.onSubagentSpawned?.({
+						sessionId: "child-bg",
+						parentSessionId: "root-bg",
+						title: "Background",
+						state: { state: "running" },
+					});
+					// 父回合带着一张「还在跑」的合成卡结束。
+					sink.onTurnComplete({});
+				}
+			}
+
+			const sent: ServerMessage[] = [];
+			const session = new UniversalSession({
+				clientId: "test-background-card",
+				cwd: tempDir,
+				send: (msg) => sent.push(msg),
+				store: new UniversalSessionStore(tempDir),
+				driver: new BackgroundChildDriver(tempDir),
+			});
+			await session.prompt("start");
+			const convId = session.activeConversationId();
+			const afterTurn = session.getMessagesOfConversation(convId) ?? [];
+			// 收尾不能把「还在跑」误报成「已中断」。
+			expect(
+				afterTurn.some((m) => m.role === "toolResult" && m.toolCallId === "sa-child-bg" && m.isError === true),
+			).toBe(false);
+
+			// 回合结束之后子代理才说话、才收口：卡片照旧写回父转录。
+			childSink?.onTextDelta("late answer");
+			childSink?.onState({
+				sessionId: "child-bg",
+				parentSessionId: "root-bg",
+				state: { state: "idle", stopReason: "end_turn" },
+			});
+			const messages = session.getMessagesOfConversation(convId) ?? [];
+			const card = messages
+				.flatMap((m) => m.content)
+				.find((block) => block.type === "toolCall" && block.id === "sa-child-bg");
+			expect(card).toBeDefined();
+			const result = messages.find((m) => m.role === "toolResult" && m.toolCallId === "sa-child-bg");
+			expect(result?.content).toEqual([{ type: "text", text: "late answer" }]);
+			expect(result?.isError).toBe(false);
 
 			session.dispose();
 		});
@@ -643,7 +701,7 @@ describe("Universal Agent 底座体系单测", () => {
 					supportsSubagents: true,
 				};
 
-				override async replaySession(sessionId: string, sink: AgentEventSink): Promise<boolean> {
+				override async replaySession(sessionId: string, sink: AgentEventSink): Promise<AgentSessionReplayOutcome> {
 					this.replayed.push(sessionId);
 					sink.onSubagentReset?.();
 					const info = {
@@ -658,7 +716,7 @@ describe("Universal Agent 底座体系单测", () => {
 					const child = sink.onSubagentSpawned?.(info);
 					child?.onTextDelta("replayed child");
 					child?.onState(info);
-					return true;
+					return "replayed";
 				}
 			}
 
@@ -741,7 +799,7 @@ describe("Universal Agent 底座体系单测", () => {
 					supportsSubagents: true,
 				};
 
-				override async replaySession(sessionId: string, sink: AgentEventSink): Promise<boolean> {
+				override async replaySession(sessionId: string, sink: AgentEventSink): Promise<AgentSessionReplayOutcome> {
 					this.replayed.push(sessionId);
 					sink.onSubagentReset?.();
 					const info = {
@@ -752,7 +810,7 @@ describe("Universal Agent 底座体系单测", () => {
 						state: { state: "idle" },
 					};
 					sink.onSubagentSpawned?.(info)?.onTextDelta("replayed");
-					return true;
+					return "replayed";
 				}
 			}
 

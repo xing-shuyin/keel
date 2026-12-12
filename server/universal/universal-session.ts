@@ -89,6 +89,7 @@ import {
 	type ActiveUniversalTurn,
 } from "./turn-plan.js";
 import {
+	acpSubagentCardId,
 	createAcpReplayState,
 	createAcpSubagentSink,
 	ensureAcpSubagentConversation,
@@ -289,7 +290,7 @@ export class UniversalSession implements DispatchSession {
 	 * staying open keeps them live. A forced connection close settles them so they do not
 	 * look live forever.
 	 */
-	private readonly acpBackgroundSettlers = new Map<string, Set<() => void>>();
+	private readonly acpBackgroundSettlers = new Map<string, Set<(reason?: string) => void>>();
 	private readonly conversationAborts = new Map<string, Promise<void>>();
 	/** `session/load` 重放运行态（在途 / 已试 / 待 wait 的 promise / 抖动定时器）单源在 `acp-subagent-runtime.ts`。 */
 	private readonly acpReplay = createAcpReplayState();
@@ -1730,9 +1731,9 @@ export class UniversalSession implements DispatchSession {
 				},
 				touch: () => this.flushSnapshot(),
 			};
-			const settleAcpSubagents = () => {
-				for (const card of rootSubagentCards.values()) card.finishUnknown();
-				markAcpSubagentDescendantsUnknown(this.acpHost(), conv.id);
+			const settleAcpSubagents = (reason?: string) => {
+				for (const card of rootSubagentCards.values()) card.finishUnknown(reason);
+				markAcpSubagentDescendantsUnknown(this.acpHost(), conv.id, reason);
 			};
 			turn.settleSubagents = settleAcpSubagents;
 
@@ -1876,11 +1877,6 @@ export class UniversalSession implements DispatchSession {
 				onSubagentClosed: (reason) => {
 					// The connection is gone while some children were still live: settle their
 					// cards and say why the result is unknown. A normal turn end never fires this.
-					const settlers = this.acpBackgroundSettlers.get(conv.id);
-					if (settlers) {
-						for (const settle of settlers) settle();
-						this.acpBackgroundSettlers.delete(conv.id);
-					}
 					const why =
 						reason === "connection-lost"
 							? pick(this.lang, "与引擎的连接中断，子代理结果未知", "Engine connection lost; subagent result unknown")
@@ -1891,6 +1887,11 @@ export class UniversalSession implements DispatchSession {
 										"Parent turn aborted or conversation closed; subagent result unknown",
 									)
 								: undefined;
+					const settlers = this.acpBackgroundSettlers.get(conv.id);
+					if (settlers) {
+						for (const settle of settlers) settle(why);
+						this.acpBackgroundSettlers.delete(conv.id);
+					}
 					markAcpSubagentDescendantsUnknown(this.acpHost(), conv.id, why);
 				},
 				// Engine permission request (Claude Code `can_use_tool`) -> reuse the same
@@ -2318,7 +2319,10 @@ export class UniversalSession implements DispatchSession {
 		// The ACP connection stays open after this turn. If native children are still live,
 		// the turn ended for the user but not for them: keep their rows/cards live and settle
 		// them only when they finish (or when a forced close arrives).
-		const keepNative = turn.driver.hasLiveSubagents?.() === true;
+		// 原生子代理的活性只有一个来源（驱动 → 槽），回合收尾、孤儿收口、保活结算都用这一份，
+		// 不再另外走会话表再算一遍「谁还在跑」。
+		const liveNativeChildren = turn.driver.liveSubagentSessionIds?.() ?? [];
+		const keepNative = liveNativeChildren.length > 0;
 		if (!keepNative) {
 			turn.settleSubagents?.();
 			this.acpBackgroundSettlers.delete(turn.conv.id);
@@ -2344,15 +2348,7 @@ export class UniversalSession implements DispatchSession {
 		// 从**本回合第一段** assistant 消息往后扫（只收本回合，不重扫历史）。
 		// 插队会把回合切成多段，用最后一段当起点会漏掉前面几段里的孤儿调用（#1113 的老形态）。
 		// 仍在跑的原生子代理卡不算孤儿：连接还会给它结果，不能提前写 `interrupted`。
-		const liveNativeCards = new Set<string>();
-		if (keepNative) {
-			for (const child of this.conversations.values()) {
-				if (child.subagentParentId === conv.id && child.subagentStreaming && child.subagentAcpSessionId) {
-					liveNativeCards.add(`sa-${child.subagentAcpSessionId}`);
-				}
-			}
-		}
-		closeOrphanToolCalls(conv, turn.stretchStartId, liveNativeCards);
+		closeOrphanToolCalls(conv, turn.stretchStartId, new Set(liveNativeChildren.map(acpSubagentCardId)));
 
 		const stats = this.ensureStats(conv);
 

@@ -32,7 +32,7 @@ Web UI ──ws──> UniversalAgentService(engine: "pi-acp")
 
 ## 一次呈报的收场（别再退回旧形态）
 
-ACP 连接是**每轮一份**，所以「这一次生既归谁」是这一层唯一的生命周期事实。三条不变量，全部有守卫：
+ACP 连接**跨回合保活**（连接寿命 = 对话寿命，见 `AcpSessionSlot`），所以「这一次生既归谁」仍然是这一层唯一的生命周期事实，只是归属期从「一轮」变成了「一个对话」。三条不变量，全部有守卫：
 
 - **收场只在 `finally`**：`finishTurn()` 里 sink 的回调（`onTurnComplete` / `onError`）包在 `try`，`finish()`
   在 `finally`。宿主 `finalizeTurn` 里的落盘 / 快照 / `onRunEvent` 抛错时 `run.done` 仍会 resolve；
@@ -94,8 +94,9 @@ ACP 连接是**每轮一份**，所以「这一次生既归谁」是这一层唯
 - `supportsAskUser` / `nativeAskUser` / `supportsSubagents`：`false`（适配器不实现 `session/request_permission` 与 elicitation，也没有子会话）。
 - `steer`：沿用 ACP 基类的唯一判据（`initialize._meta.steering.supported`），适配器没广告就是 `false`。
 
-**模型与档位的落点**：ACP 连接是**每轮一份**（`sendPrompt` 收尾就 `stop`），所以 `setModel()` / `setThinkingLevel()`
-只记意图，真正发 RPC 在下一轮的 `configureSession()` 里（与 `opencode-acp-driver.ts` 同一口径）。
+**模型与档位的落点**：`setModel()` / `setThinkingLevel()` 只记意图，真正发 RPC 在下一轮的 `configureSession()` 里
+（与 `opencode-acp-driver.ts` 同一口径）。连接跨回合保活之后，这个落点仍然成立，只是它现在落在**同一条连接**上：
+第二回合不再 `initialize` / `session/new|load`，只重发 `session/set_model` / `session/set_mode`。
 
 **客户端能力只有一个组装点**：`AcpAgentDriver.getClientCapabilities()` 按 `capabilities` 里的声明组出
 `initialize.clientCapabilities`（目前是「声明了 `supportsSubagents` 就声明 `subagents: {}`」）。子类只加自己的
