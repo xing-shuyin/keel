@@ -105,9 +105,11 @@ describe("keel-engine 宿主工具通道（进程内 ToolSource）", () => {
 		await driver.setModel("faux-host/m1");
 		await driver.sendPrompt("hello", undefined, recordingSink(new Map()));
 
+		// 工具在 schema 里是一条 `## <name>` 段（渲染见 prompt schema 组装），不是裸名字一行：
+		// `/^read$/m` 永远匹配不到，断言曾经为此恒红。数的是**段**，重复注册会变成 2 段。
 		const schema = driver.getPromptPreview().toolsSchema;
-		expect(schema.match(/^read$/gm) ?? []).toHaveLength(1);
-		expect(schema).toContain("plan_update");
+		expect(schema.match(/^## read$/gm) ?? []).toHaveLength(1);
+		expect(schema).toMatch(/^## plan_update$/m);
 
 		await driver.dispose();
 	});
