@@ -217,10 +217,16 @@ describe("通用底座与多引擎 / 和 @ 命令体系测试", () => {
 			const thinkingCmd = slashMsg?.commands.find((c) => c.name === "thinking");
 			expect(thinkingCmd?.argumentHint).toBe("<off|low|high>");
 
+			// 先塞一条无关的 warning：断言必须落在「这次 /thinking」的那条上，而不是
+			// `messages` 里的第一条 notice（技能目录等环境相关的提示会随环境插在前面，
+			// CI 与本地第一个 notice 曾经不是同一条）。
+			messages.push({ type: "notice", level: "warning", text: "无关的环境提示" } as ServerMessage);
 			await session.prompt("/thinking medium");
-			const errNotice = messages.find((m): m is Extract<ServerMessage, { type: "notice" }> => m.type === "notice");
+			const errNotice = messages.find(
+				(m): m is Extract<ServerMessage, { type: "notice" }> =>
+					m.type === "notice" && m.text.includes("off / low / high"),
+			);
 			expect(errNotice?.level).toBe("error");
-			expect(errNotice?.text).toContain("off / low / high");
 
 			session.dispose();
 		});
