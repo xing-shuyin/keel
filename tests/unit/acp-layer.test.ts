@@ -1093,6 +1093,95 @@ describe("AcpAgentDriver", () => {
 		await driver.dispose();
 	});
 
+	it("空闲到期回收连接：没有活子代理才收，下一轮重起进程", async () => {
+		vi.stubEnv("KEEL_ACP_IDLE_REAP_MS", "20");
+		try {
+			const children: Array<ReturnType<typeof makeFakeChild>> = [];
+			spawnMock.mockImplementation(() => {
+				const child = makeFakeChild((msg) => {
+					if (msg.method === "initialize") return { protocolVersion: 1, agentCapabilities: { loadSession: true } };
+					if (msg.method === "session/new") return { sessionId: `acp-reap-${children.length}` };
+					if (msg.method === "session/prompt") return { stopReason: "end_turn" };
+					if (msg.method === "session/load") return { sessionId: msg.params?.sessionId };
+					return undefined;
+				});
+				children.push(child);
+				return child;
+			});
+
+			const driver = new TestAcpDriver(process.cwd());
+			await driver.sendPrompt("first", undefined, makeSink() as unknown as AgentEventSink);
+			// 回合结束不关连接（保活）……
+			expect(children[0].stdin.writableEnded).toBe(false);
+			// ……但空闲到期后收掉，进程不再常驻。
+			await vi.waitFor(() => expect(children[0].stdin.writableEnded).toBe(true), { timeout: 3000 });
+
+			// 下一轮重新起进程（不再复用已回收的那条）。
+			await driver.sendPrompt("second", undefined, makeSink() as unknown as AgentEventSink);
+			expect(children).toHaveLength(2);
+			await driver.dispose();
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
+	it("后台子代理还在跑时，空闲到期也不收连接（保活优先于回收）", async () => {
+		vi.stubEnv("KEEL_ACP_IDLE_REAP_MS", "20");
+		try {
+			const child = makeFakeChild((msg) => {
+				if (msg.method === "initialize") return { protocolVersion: 1, agentCapabilities: { loadSession: true } };
+				if (msg.method === "session/new") return { sessionId: "acp-reap-child" };
+				if (msg.method === "session/prompt") {
+					child.emitUpdate(
+						{ sessionUpdate: "subagent_update", sessionId: "child-busy", state: { state: "running" } },
+						"acp-reap-child",
+					);
+					return { stopReason: "end_turn" };
+				}
+				return undefined;
+			});
+			spawnMock.mockReturnValueOnce(child);
+
+			const driver = new TestAcpDriver(process.cwd());
+			await driver.sendPrompt("run", undefined, makeSink() as unknown as AgentEventSink);
+			await new Promise((resolve) => setTimeout(resolve, 120));
+			expect(child.stdin.writableEnded).toBe(false);
+			expect(driver.liveSubagentSessionIds()).toEqual(["child-busy"]);
+
+			// 子代理收口之后，计时继续走，最终仍然回收。
+			child.emitUpdate(
+				{ sessionUpdate: "subagent_update", sessionId: "child-busy", state: { state: "idle", stopReason: "end_turn" } },
+				"acp-reap-child",
+			);
+			await vi.waitFor(() => expect(child.stdin.writableEnded).toBe(true), { timeout: 3000 });
+			await driver.dispose();
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
+	it("KEEL_ACP_IDLE_REAP_MS=0 关闭空闲回收：连接只随 dispose 关", async () => {
+		vi.stubEnv("KEEL_ACP_IDLE_REAP_MS", "0");
+		try {
+			const child = makeFakeChild((msg) => {
+				if (msg.method === "initialize") return { protocolVersion: 1, agentCapabilities: { loadSession: true } };
+				if (msg.method === "session/new") return { sessionId: "acp-no-reap" };
+				if (msg.method === "session/prompt") return { stopReason: "end_turn" };
+				return undefined;
+			});
+			spawnMock.mockReturnValueOnce(child);
+
+			const driver = new TestAcpDriver(process.cwd());
+			await driver.sendPrompt("run", undefined, makeSink() as unknown as AgentEventSink);
+			await new Promise((resolve) => setTimeout(resolve, 120));
+			expect(child.stdin.writableEnded).toBe(false);
+			await driver.dispose();
+			expect(child.stdin.writableEnded).toBe(true);
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
 	it("已经有活连接时不做历史重放：不起第二个进程，也不碰现有子行", async () => {
 		const child = makeFakeChild((msg) => {
 			if (msg.method === "initialize") return { protocolVersion: 1, agentCapabilities: { loadSession: true } };
