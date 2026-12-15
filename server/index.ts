@@ -4504,7 +4504,10 @@ wss.on("connection", (ws) => {
 							});
 							return;
 						}
-						handleSessionLifecycleMessage({ type: "switch_session", path: sessionFile }, cs, send, service, clientId);
+						// 文件已定位，接下来「打开这条转录」走唯一的路由入口（`dispatch` → broker 跨引擎路由）：
+						// 直接拿当前活动引擎的 `cs` 调 `switch_session` 会在页面停在别的引擎（如 keel）时
+						// 在错引擎里找 pi 的转录，落得「未能找到目标会话」（定时任务对话看不了）。
+						dispatch({ type: "switch_session", path: sessionFile });
 						return;
 					}
 					send({

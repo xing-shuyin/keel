@@ -1,6 +1,7 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ServerMessage } from "../../server/core/runtime/protocol.js";
 import { SchedulerStore } from "../../server/scheduler-tasks.js";
@@ -424,5 +425,17 @@ describe("CoreEngine dispatchBackgroundPageCall", () => {
 		const res = await routed({ op: "status", args: {}, timeoutMs: 30000 }, {});
 		expect(res).toEqual({ ok: true, result: { mode: "headless" } });
 		expect(headlessSpy).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("open_scheduled_conversation 走跨引擎路由（定时任务对话看不了的回归）", () => {
+	it("打开转录必须回到 dispatch（broker 跨引擎路由），不能直接拿当前活动引擎的会话 switch_session", () => {
+		const src = readFileSync(join(fileURLToPath(new URL("../../", import.meta.url)), "server", "index.ts"), "utf8");
+		const start = src.indexOf('case "open_scheduled_conversation": {');
+		expect(start).toBeGreaterThan(-1);
+		const block = src.slice(start, src.indexOf('case "take_over_conversation":', start));
+		// 当前活动引擎的 `cs` 可能是 keel / claude 等，把 pi 的转录路径交给它只会「未能找到目标会话」。
+		expect(block).not.toContain('handleSessionLifecycleMessage({ type: "switch_session", path: sessionFile }, cs');
+		expect(block).toContain('dispatch({ type: "switch_session", path: sessionFile })');
 	});
 });
