@@ -558,7 +558,31 @@ export class MultiEngineBroker {
 			const byId = this.sessionEngineMap.get(sessionId);
 			if (byId) return byId;
 		}
-		return this.options.sessionIndex?.resolveEngine(path, sessionId);
+		const indexed = this.options.sessionIndex?.resolveEngine(path, sessionId);
+		if (indexed) return indexed;
+		// 索引只记得「推过 `sessions` 帧的」文件：定时任务后台跑出的新转录从不推帧，索引里就没有它。
+		// 只问索引会把这份转录路由给页面当前停留的引擎（keel 找不着 →「未能找到目标会话」），
+		// 所以最后问一句引擎自己：这份转录是不是你写下的（与各自 `switch_session` 同一条判据）。
+		return this.ownerBySelfDeclaration(path);
+	}
+
+	/** 未进索引的转录：只有一台引擎认它才算数（多台都认 = 无法判定，交回调用方按原口径处理）。 */
+	private ownerBySelfDeclaration(path: string): EngineId | undefined {
+		const key = normalizePathKey(path);
+		if (!key) return undefined;
+		let found: EngineId | undefined;
+		for (const [engine, entry] of this.attached) {
+			let owns = false;
+			try {
+				owns = entry.service.ownsSessionFile?.(path) === true;
+			} catch {
+				owns = false;
+			}
+			if (!owns) continue;
+			if (found) return undefined;
+			found = engine;
+		}
+		return found;
 	}
 
 	resolveConversationEngine(id: string, explicit?: unknown): EngineId | undefined {

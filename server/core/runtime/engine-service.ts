@@ -446,6 +446,12 @@ export interface EngineService {
 	 * 缺省 = 不支持这条判据，调用方退回「有该客户端的第一个引擎」。
 	 */
 	holdsConversation?(clientId: string, convId: string): boolean;
+	/**
+	 * 这份转录是不是本引擎的（归属自证，路由判据的兜底）。
+	 * 索引只记得「推过 `sessions` 帧的」文件，定时任务后台跑出来的新转录从不推帧，索引里就没有它；
+	 * 只查索引会把这份转录路由给页面当前停留的引擎（keel 找不着 →「未能找到目标会话」）。
+	 */
+	ownsSessionFile?(path: string): boolean;
 	/** 列出同项目当前正在运行的并行对话（含同窗口多对话与子代理），供并行提醒与文件认领简报使用。 */
 	listParallelProjectPeers?(
 		cwd: string,

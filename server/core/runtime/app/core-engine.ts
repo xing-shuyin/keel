@@ -558,8 +558,7 @@ export class CoreEngine implements EngineService {
 			notifyExternalRunning: (clientId) => this.notifyExternalRunning(clientId),
 			parallelReminderEnabled: (clientId) => this.stateStore.getSettings(clientId)?.parallelReminderEnabled !== false,
 			externalParallelPeers: (cwd, convId, clientId) => this.options.externalParallelPeers?.(cwd, convId, clientId),
-			// 会话边界：pi 只认自己 sessions 根下的转录（与 `switch_session` 同一个判据）。
-			ownsSessionFile: (file) => isInsideSessionsDir(this.options.agentDir ?? this.cwd, file),
+			ownsSessionFile: this.ownsSessionFile,
 		};
 	}
 	chatFromScheduler = (task: Parameters<typeof chatFromScheduler>[1], opts?: Parameters<typeof chatFromScheduler>[2]) =>
@@ -574,6 +573,8 @@ export class CoreEngine implements EngineService {
 		releaseSchedulerClient(buildCoordination(this.coordinationHost), taskId);
 	scheduledConversationFile = (ownerId: string, convId: string) =>
 		findScheduledConversationFile(this.runtimes, ownerId, convId);
+	/** 归属自证：pi 只认自己 sessions 根下的转录（与 `switch_session` 同一条判据）。 */
+	ownsSessionFile = (file: string): boolean => isInsideSessionsDir(this.options.agentDir ?? this.cwd, file);
 	private dispatchBackgroundPageCall = (
 		req: import("../contracts/page.js").PageCallRequest,
 		signal: { aborted?: boolean },
