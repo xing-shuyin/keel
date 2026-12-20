@@ -42,6 +42,7 @@ import type { RemoteSdkOperationsFactory } from "../contracts/remote-ops.js";
 import type { SubagentRuntime } from "./subagent-runtime.js";
 import type { HostFaces } from "./host-faces.js";
 import { restoreTranscriptTitle } from "./host-frames.js";
+import { wrapSessionReloadCompactionOverride } from "./compaction-reload-override.js";
 import type { ClientRuntime } from "./client-runtime.js";
 import type { PluginToolsBinder } from "./plugin-tools-binder.js";
 import type { PluginAgentToolFilter } from "../adapters/tools/plugin-agent-tools.js";
@@ -488,6 +489,9 @@ export function createEngineSessionRegistry(deps: EngineSessionDeps): SessionReg
 				if (interruptedNotice && !deps.transport.isClosed()) deps.transport.send(interruptedNotice);
 				runtime.noteSessionFile(opened.sessionFile, conv.meta.cwd);
 				faces.settingsFrame?.applySessionOverrides?.(opened.session);
+				wrapSessionReloadCompactionOverride(opened.session, () =>
+					deps.getFaces().settingsFrame?.applyCompactionOverrides?.(opened.session),
+				);
 				// 登记了但没来得及压的 checkpoint（进程在「工具返回 → 压缩开始」那几毫秒里被杀）：
 				// 读回来当 pending，**不关门**——没回合可压就等下一轮，有回合就下一次收口补做。
 				const restoredNotice = restorePendingCheckpointNotice(conv, sessionFile, deps.pendingCheckpoint);
