@@ -359,16 +359,27 @@ export class BackgroundTaskService implements BackgroundPanelTasks {
 		);
 		const mode = this.options.getWakeMode?.(targetId) ?? "failures";
 		const triggerTurn =
-			mode === "never" ? false : mode === "batch" ? !this.hasRunningJobs(targetId) : bgJobStatusOf(job) === "failed";
+			mode === "never"
+				? false
+				: mode === "batch"
+					? !this.hasRunningJobs(targetId, job)
+					: bgJobStatusOf(job) === "failed";
 		this.noteTranscript(job, jobExitNotice(job, tail, { triggerTurn }));
 	}
 
-	/** 该客户端是否还有在跑的后台任务（batch 策略据此判断整批是否收齐）。 */
-	private hasRunningJobs(clientId: string): boolean {
+	/**
+	 * 该客户端是否还有在跑的后台任务（batch 策略据此判断整批是否收齐）。
+	 * 只数比刚结束的这个 job 更晚启动的——一直挂着的常驻任务（dev server / watcher / http.server）
+	 * 不能把 batch 模式锁死（结束一个一次性任务也该唤醒，而不是永等）。
+	 */
+	private hasRunningJobs(clientId: string, finished?: BgTaskSnapshot): boolean {
 		const view = this.views.get(clientId);
 		if (!view) return false;
 		try {
-			return view.list().some((task) => task.status === "running");
+			const startedAt = finished && typeof finished.startTime === "number" ? finished.startTime : null;
+			return view
+				.list()
+				.some((task) => task.status === "running" && (startedAt === null || (task.startTime ?? 0) >= startedAt));
 		} catch {
 			return false;
 		}
