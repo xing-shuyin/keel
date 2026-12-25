@@ -55,13 +55,12 @@ export function createConversationBridge(ports: ConversationBridgePorts) {
 		if (ports.engineId !== "pi") return { convId: canonical.id };
 		const running = ports.sessionDirectory?.findRunningConversation(canonical.id);
 		if (running) {
-			const sessionFile = ports.findLocalSession(key)?.sessionFile;
-			const mapped: { convId?: string; sessionFile?: string } = {
-				convId: running.conv.id,
-				...(sessionFile ? { sessionFile } : {}),
-			};
-			aliasIndex.register(canonical, [running.conv.id, sessionFile].filter(Boolean) as string[]);
-			return mapped;
+			// pi 的行账 id 就是 session id，不是驻留句柄；只取转录路径。
+			const sessionFile = running.conv.sessionFile ?? ports.findLocalSession(canonical)?.sessionFile;
+			if (sessionFile) {
+				aliasIndex.register(canonical, [running.conv.id, sessionFile].filter(Boolean) as string[]);
+				return { sessionFile };
+			}
 		}
 		const fromFile = ports.findSessionFileById(canonical.id);
 		return fromFile ? { sessionFile: fromFile } : {};
@@ -84,10 +83,11 @@ export function createConversationBridge(ports: ConversationBridgePorts) {
 			await ports.cs.switchSession(path);
 			return { ok: true, key: target.key };
 		}
+		// pi：按转录文件开（switchConversation 对未驻留会话是静默 no-op，不能当作打开成功）。
 		const path = resolved.sessionFile || ports.findSessionFileById(target.key.id);
 		if (!path) return { ok: false, code: "session_not_found", error: "会话不存在或已删除", key: target.key };
 		try {
-			ports.cs.switchSession(path, target.key.id);
+			await ports.cs.switchSession(path, target.key.id);
 			return { ok: true, key: target.key };
 		} catch (err) {
 			return {
@@ -210,7 +210,16 @@ export function createConversationBridge(ports: ConversationBridgePorts) {
 			await ports.cs.dismissConversation(resolveLocalKey(key).convId || key.id, true, true);
 		},
 		rename: async (key, name) => {
-			await Promise.resolve(ports.cs.renameConversation?.(resolveLocalKey(key).convId || key.id, name.trim()));
+			const trimmed = name.trim();
+			if (ports.engineId === "pi") {
+				const local = resolveLocalKey(key);
+				const file = local.sessionFile || ports.findSessionFileById(key.id);
+				if (file && ports.cs.renameSession) {
+					await ports.cs.renameSession(file, trimmed);
+					return;
+				}
+			}
+			await Promise.resolve(ports.cs.renameConversation?.(resolveLocalKey(key).convId || key.id, trimmed));
 		},
 		pin: async (key, pinned) => {
 			const value = pinned ?? true;
@@ -223,7 +232,7 @@ export function createConversationBridge(ports: ConversationBridgePorts) {
 			}
 			const file = local.sessionFile || ports.findSessionFileById(key.id);
 			if (file) {
-				await await ports.cs.pinSession?.(file, value);
+				await ports.cs.pinSession?.(file, value);
 				return;
 			}
 			await ports.cs.pinSession?.(local.convId || key.id, value);

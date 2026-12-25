@@ -158,6 +158,19 @@ describe("SessionDirectory（跨引擎冷启动目录，无落盘 index.json）"
 		expect(await directory.knownEnginesForProject("/repo/none")).toEqual([]);
 	});
 
+	it("findSessionFileById：按稳定 session id 找到盘上 pi 转录文件，找不到回 undefined", () => {
+		const { piDirA, directory } = setup();
+		const piId = "66666666-6666-4666-8666-666666666666";
+		const piFile = join(piDirA, `2026-12-22T00-00-00_${piId}.jsonl`);
+		writePiTranscript(piFile, piId, "/repo/app", "你好");
+
+		expect(directory.findSessionFileById(piId)).toBe(piFile);
+		expect(directory.findSessionFileById(piId.toUpperCase())).toBe(piFile);
+		expect(directory.findSessionFileById(`${piId}.jsonl`)).toBe(piFile);
+		expect(directory.findSessionFileById("77777777-7777-4777-8777-777777777777")).toBeUndefined();
+		expect(directory.findSessionFileById("")).toBeUndefined();
+	});
+
 	it("noteSessionRows：会话行也能被 findRunningConversation 命中（转录地址 / 行 id / handleId）", () => {
 		const { directory } = setup();
 		directory.noteSessionRows("pi", [

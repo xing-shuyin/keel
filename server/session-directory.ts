@@ -432,9 +432,11 @@ export class SessionDirectory {
 		return false;
 	}
 
-	/** pi 会话 uuid → 是否存在对应转录（按文件名 `<ts>_<uuid>.jsonl` 找，不解析内容）。 */
-	private findPiSessionFile(id: string): boolean {
-		const needle = `_${id.replace(/\.jsonl$/i, "").toLowerCase()}.jsonl`;
+	/** pi 会话 uuid → 转录文件路径（按文件名 `<ts>_<uuid>.jsonl` 找，不解析内容）。 */
+	findSessionFileById(id: string): string | undefined {
+		const clean = id.replace(/\.jsonl$/i, "").trim();
+		if (!clean) return undefined;
+		const needle = `_${clean.toLowerCase()}.jsonl`;
 		const roots: string[] = [];
 		if (this.agentDir) {
 			for (const dir of ["sessions", "bot-sessions"]) {
@@ -444,21 +446,34 @@ export class SessionDirectory {
 		}
 		const flat = piSessionsRoot();
 		if (flat && existsSync(flat)) roots.push(resolvePath(flat));
-		const check = (dir: string, depth: number): boolean => {
+		const find = (dir: string, depth: number): string | undefined => {
 			let entries: Dirent[];
 			try {
 				entries = readdirSync(dir, { withFileTypes: true });
 			} catch {
-				return false;
+				return undefined;
 			}
 			const subdirs: string[] = [];
 			for (const entry of entries) {
-				if (entry.isFile() && entry.name.toLowerCase().endsWith(needle)) return true;
+				if (entry.isFile() && entry.name.toLowerCase().endsWith(needle)) return join(dir, entry.name);
 				if (entry.isDirectory() && depth > 0) subdirs.push(join(dir, entry.name));
 			}
-			return subdirs.some((sub) => check(sub, depth - 1));
+			for (const sub of subdirs) {
+				const hit = find(sub, depth - 1);
+				if (hit) return hit;
+			}
+			return undefined;
 		};
-		return roots.some((root) => check(root, 2));
+		for (const root of roots) {
+			const hit = find(root, 2);
+			if (hit) return hit;
+		}
+		return undefined;
+	}
+
+	/** pi 会话 uuid → 是否存在对应转录。 */
+	private findPiSessionFile(id: string): boolean {
+		return this.findSessionFileById(id) !== undefined;
 	}
 }
 

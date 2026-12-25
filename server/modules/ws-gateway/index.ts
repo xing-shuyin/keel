@@ -803,6 +803,7 @@ export function mountWsGateway(deps: WsGatewayDeps): { heartbeatTimer: NodeJS.Ti
 			scheduleQuit,
 			scheduler,
 			service,
+			sessionDirectory,
 			sharedStateStore,
 			wss,
 		});
@@ -960,6 +961,7 @@ export type ForwardDeps = Pick<
 	| "scheduleQuit"
 	| "scheduler"
 	| "service"
+	| "sessionDirectory"
 	| "sharedStateStore"
 	| "wss"
 >;

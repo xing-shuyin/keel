@@ -76,6 +76,7 @@ export function createForwarder(
 		scheduleQuit,
 		scheduler,
 		service,
+		sessionDirectory,
 		sharedStateStore,
 		wss,
 	} = deps;
@@ -172,9 +173,13 @@ export function createForwarder(
 					cs,
 					service: effectiveService,
 					send: (frame) => send(frame),
-					sessionDirectory: (
-						effectiveService as unknown as { sessionDirectory?: import("../../session-directory.js").SessionDirectory }
-					).sessionDirectory,
+					sessionDirectory:
+						sessionDirectory ??
+						(
+							effectiveService as unknown as {
+								sessionDirectory?: import("../../session-directory.js").SessionDirectory;
+							}
+						).sessionDirectory,
 					listExternalRunning: () => {
 						const fn = (
 							effectiveService as unknown as {
@@ -186,7 +191,9 @@ export function createForwarder(
 					findSessionFileById: (sid) => {
 						const fn = (cs as unknown as { findSessionFileById?: (id: string) => string | undefined })
 							.findSessionFileById;
-						return fn ? fn.call(cs, sid) : undefined;
+						if (fn) return fn.call(cs, sid);
+						// pi 引擎：宿主按稳定 session id 找盘上转录（不信任客户端 hint 路径）。
+						return sessionDirectory?.findSessionFileById(sid);
 					},
 					findLocalSession: (key) => {
 						const surface = (
@@ -200,9 +207,19 @@ export function createForwarder(
 						).surface;
 						const facts = surface ? surface().conversations().facts() : [];
 						const hit = facts.find((f) => f.sessionId === key.id || f.id === key.id || f.sessionFile === key.id);
-						return hit
-							? { convId: hit.id, ...(hit.sessionFile ? { sessionFile: hit.sessionFile } : {}), cwd: hit.cwd }
-							: undefined;
+						if (hit) {
+							return { convId: hit.id, ...(hit.sessionFile ? { sessionFile: hit.sessionFile } : {}), cwd: hit.cwd };
+						}
+						// pi 引擎：行账（session_rows 帧）只给转录路径，行 id 不是驻留句柄；再退到按 id 查盘上转录。
+						const running = sessionDirectory?.findRunningConversation(key.id);
+						if (running?.conv.sessionFile) {
+							return {
+								sessionFile: running.conv.sessionFile,
+								...(running.conv.cwd ? { cwd: running.conv.cwd } : {}),
+							};
+						}
+						const file = sessionDirectory?.findSessionFileById(key.id);
+						return file ? { sessionFile: file } : undefined;
 					},
 				}));
 			switch (msg.type) {

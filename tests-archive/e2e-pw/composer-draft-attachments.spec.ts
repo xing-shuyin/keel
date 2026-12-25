@@ -5,6 +5,8 @@ import { expect, test } from "./fixtures.js";
 const SHOT_PNG_BASE64 =
 	"iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAGUlEQVR42mPQ0NA4ceIEJsmAVRRIMgxKHQAq1VoBpMoeXQAAAABJRU5ErkJggg==";
 const DRAFT_TEXT = "草稿图片跨会话测试-请勿发送";
+/** 粘贴截图会按附件 token 单源在正文里留下原子替代（见 composer-tokens.ts），草稿正文因此带 token。 */
+const DRAFT_VALUE = new RegExp(`^${DRAFT_TEXT}\\s*@pasted-shot\\.png\\s*$`);
 
 /** 真实 paste 事件进输入框（与用户 Ctrl+V 同一条路径）。 */
 async function pasteScreenshot(page: Page): Promise<void> {
@@ -53,13 +55,14 @@ test.describe("输入框草稿携带附件（#1129）", () => {
 		await page.locator(".lp-new-chat-primary").first().click();
 		await expect(textarea).toBeEnabled({ timeout: 15_000 });
 		await rowA.click();
-		await expect(textarea).toHaveValue(DRAFT_TEXT, { timeout: 15_000 });
+		// 草稿是「正文 + 附件」一条记录：正文里带着附件 token（粘贴即插入），chip 一起回来。
+		await expect(textarea).toHaveValue(DRAFT_VALUE, { timeout: 15_000 });
 		await expect(imageChip(page)).toHaveCount(1, { timeout: 15_000 });
 
 		// 刷新：文字与附件都要回来（附件本体在内容寻址库，引用在草稿里）
 		await page.reload();
 		await expect(page.locator(".inputbox textarea")).toBeEnabled({ timeout: 15_000 });
-		await expect(page.locator(".inputbox textarea")).toHaveValue(DRAFT_TEXT, { timeout: 15_000 });
+		await expect(page.locator(".inputbox textarea")).toHaveValue(DRAFT_VALUE, { timeout: 15_000 });
 		await expect(imageChip(page)).toHaveCount(1, { timeout: 15_000 });
 		await expect(imageChip(page).locator("img")).toHaveAttribute("src", /\/api\/attachment\/[a-f0-9]{64}/, {
 			timeout: 15_000,

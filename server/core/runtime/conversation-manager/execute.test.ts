@@ -104,6 +104,76 @@ describe("createConversationBridge（宿主执行桥）", () => {
 		expect(bad?.ok).toBe(false);
 	});
 
+	it("pi 无驻留句柄（只找到转录文件）时按文件打开并回 ok", async () => {
+		const ports = makePorts({
+			findLocalSession: () => undefined,
+			findSessionFileById: (sid) => (sid === "uuid-local" ? "/data/local-uuid.jsonl" : undefined),
+		});
+		const bridge = createConversationBridge(ports);
+		const res = await bridge.open({
+			type: "open_session_command",
+			key: { engine: "pi", id: "uuid-local" },
+			requestId: "r5",
+		});
+		expect(res).toMatchObject({ ok: true, mode: "local", requestId: "r5" });
+		expect(ports.cs.switchConversation).not.toHaveBeenCalled();
+		expect(ports.cs.switchSession).toHaveBeenCalledWith("/data/local-uuid.jsonl", "uuid-local");
+	});
+
+	it("pi 既无驻留句柄也无转录文件时回 session_not_found", async () => {
+		const ports = makePorts({ findLocalSession: () => undefined, findSessionFileById: () => undefined });
+		const bridge = createConversationBridge(ports);
+		const res = await bridge.open({
+			type: "open_session_command",
+			key: { engine: "pi", id: "uuid-gone" },
+			requestId: "r6",
+		});
+		expect(res).toMatchObject({ ok: false, code: "session_not_found", requestId: "r6" });
+		expect(ports.cs.switchSession).not.toHaveBeenCalled();
+	});
+
+	it("pi rename 有转录文件时走 renameSession（未驻留会话也能改名）", async () => {
+		const ports = makePorts({
+			findLocalSession: () => undefined,
+			findSessionFileById: (sid) => (sid === "uuid-local" ? "/data/local-uuid.jsonl" : undefined),
+		});
+		const renameSession = vi.fn();
+		(ports.cs as unknown as { renameSession: typeof renameSession }).renameSession = renameSession;
+		const bridge = createConversationBridge(ports);
+		const res = await bridge.manage({
+			type: "session_command",
+			key: { engine: "pi", id: "uuid-local" },
+			op: "rename",
+			name: " 盘上改名 ",
+			requestId: "m3",
+		});
+		expect(res).toMatchObject({ ok: true, requestId: "m3" });
+		expect(renameSession).toHaveBeenCalledWith("/data/local-uuid.jsonl", "盘上改名");
+		expect(ports.cs.renameConversation).not.toHaveBeenCalled();
+	});
+
+	it("行账（sessionDirectory）只给转录路径时按文件打开，不把行 id 当驻留句柄", async () => {
+		const ports = makePorts({
+			findLocalSession: () => undefined,
+			findSessionFileById: () => undefined,
+			sessionDirectory: {
+				findRunningConversation: () => ({
+					engine: "pi",
+					conv: { id: "uuid-local", sessionFile: "/data/local-uuid.jsonl", cwd: "/proj" },
+				}),
+			} as unknown as ConversationBridgePorts["sessionDirectory"],
+		});
+		const bridge = createConversationBridge(ports);
+		const res = await bridge.open({
+			type: "open_session_command",
+			key: { engine: "pi", id: "uuid-local" },
+			requestId: "r7",
+		});
+		expect(res).toMatchObject({ ok: true, mode: "local", requestId: "r7" });
+		expect(ports.cs.switchConversation).not.toHaveBeenCalled();
+		expect(ports.cs.switchSession).toHaveBeenCalledWith("/data/local-uuid.jsonl", "uuid-local");
+	});
+
 	it("同名/前缀不同的 SessionKey 不子串误匹配（sess-10 不命中 sess-100）", async () => {
 		const ports = makePorts({
 			findLocalSession: (key) => (key.id === "sess-100" ? { convId: "c-100" } : undefined),
