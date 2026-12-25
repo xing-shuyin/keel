@@ -14,7 +14,13 @@ function makeTempDir(): string {
 }
 
 afterEach(() => {
-	while (tempDirs.length > 0) rmSync(tempDirs.pop()!, { recursive: true, force: true });
+	while (tempDirs.length > 0) {
+		try {
+			rmSync(tempDirs.pop()!, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+		} catch {
+			// Windows 临时目录偶发占用，忽略清理失败
+		}
+	}
 });
 
 async function waitFor(predicate: () => boolean, timeoutMs = 2_000): Promise<void> {

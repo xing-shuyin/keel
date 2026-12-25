@@ -32,8 +32,6 @@ export interface SessionRecord {
 	badges?: SessionBadges;
 	/** 引擎存储里的地址（pi = 转录文件路径）；**不是**身份，只给要真地址的 UI 用。 */
 	address?: string;
-	/** 驻留句柄 id（pi = 对话 id `c-N`）；过渡字段，见 `SessionRow.handleId`。 */
-	handleId?: string;
 	/** `false` = 纯内存草稿（空白对话 / 一次性子代理），盘上没有。 */
 	persisted: boolean;
 	/** 用户显式创建的临时草稿（不落盘）；普通空白新对话不是临时对话。 */

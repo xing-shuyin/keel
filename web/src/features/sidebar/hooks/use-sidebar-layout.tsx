@@ -50,6 +50,7 @@ export function useSidebarLayout({
 	projects: ProjectSummary[];
 	panelSend: (
 		msg:
+			| import("../../../../../shared/session.js").SessionCommand
 			| { type: "rename_session"; path: string; name: string }
 			| { type: "rename_conversation"; id: string; name: string }
 			| { type: "rename_project"; path: string; name: string },
@@ -88,7 +89,8 @@ export function useSidebarLayout({
 		msg:
 			| { type: "rename_session"; path: string }
 			| { type: "rename_conversation"; id: string }
-			| { type: "rename_project"; path: string },
+			| { type: "rename_project"; path: string }
+			| import("../../../../../shared/session.js").SessionCommand,
 		overrideKey: string,
 		currentTitle: string,
 	) => {
@@ -96,14 +98,13 @@ export function useSidebarLayout({
 		renameActiveRef.current = null;
 		setRenaming(null);
 		const name = renameDraft.trim();
-		if (msg.type !== "rename_project") {
-			if (!name || name === currentTitle) return;
-		} else if (name === currentTitle) {
+		if (msg.type === "rename_project") {
+			if (name === currentTitle) return;
+		} else if (!name || name === currentTitle) {
 			return;
 		}
-		// 发不出去就不装改：乐观覆盖以前无条件生效 10 秒然后悄悄回滚，用户拿不到任何失败回执，
-		// 只看到标题跳了一下又变回去。断线时直接不覆盖，下次重连由服务端帧对齐。
-		if (!panelSend({ ...msg, name })) return;
+		const outgoing = msg.type === "session_command" ? { ...msg, name } : { ...msg, name };
+		if (!panelSend(outgoing)) return;
 		setRenameOverrides((prev) => ({ ...prev, [overrideKey]: name }));
 		clearRenameTimer(overrideKey);
 		renameTimersRef.current.set(

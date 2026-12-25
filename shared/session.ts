@@ -75,12 +75,6 @@ export interface SessionRow {
 	editedAt?: number;
 	pinned: boolean;
 	/**
-	 * 驻留会话在引擎里的**句柄 id**（pi = 对话 id `c-N`）：只在 `resident` 时有意义。
-	 * 过渡字段：旧客户端命令（`switch_conversation` / `dismiss_conversation`）与激活态
-	 * （`activeConversationId`）还认它；P2 统一成 `session_command{key}` 后删除。
-	 */
-	handleId?: string;
-	/**
 	 * 会话在引擎存储里的地址：pi = 转录文件路径（`.jsonl`）；universal 的地址就是 `key.id`（省略）。
 	 * 给「在文件夹中显示 / 复制路径 / 原生 CLI 终端绑定」这类要真地址的 UI 用；**不是**身份。
 	 */
@@ -96,10 +90,11 @@ export interface SessionRow {
 	badges?: SessionBadges;
 }
 
-/** 会话命令（P2 统一切换；P0 先落协议类型）。 */
-export type SessionCommandOp = "open" | "close" | "delete" | "rename" | "pin" | "unpin";
+export type SessionCommandOp =
+	"close" | "delete" | "rename" | "pin" | "unpin" | "persist" | "detach" | "dismiss_finished";
 
-export interface SessionCommand {
+/** 统一会话管理命令：行级管理操作只按稳定 `SessionKey` 寻址，不再区分 path / convId 双轨。 */
+export type SessionCommand = {
 	type: "session_command";
 	key: SessionKey;
 	op: SessionCommandOp;
@@ -107,7 +102,46 @@ export interface SessionCommand {
 	name?: string;
 	/** `pin` / `unpin` 可省略（缺省 = 按 op 决定）。 */
 	pinned?: boolean;
-}
+	/** 回执关联号：传入时服务端回 `session_command_result`。 */
+	requestId?: string;
+};
+
+/** 打开会话统一命令：服务端按占用与归属事实决定本地切、跨项目切、共享附着或过户。 */
+export type OpenSessionCommand = {
+	type: "open_session_command";
+	key: SessionKey;
+	/** auto 由服务端决策；shared 强制附着共享视图；takeover 显式把持有权取回本端。 */
+	mode?: "auto" | "shared" | "takeover";
+	readOnly?: boolean;
+	/** 导航终态回执关联号（必填）。 */
+	requestId: string;
+	/** 搜索结果跳转定位参数（只读展示，不参与身份判断）。 */
+	anchor?: { messageId?: string; timestamp?: number };
+	/** 入站提示（来自用户刚看到的行视图）：仅供服务端登记别名与定位持有方，权威状态仍以服务端查询为准。 */
+	hint?: { owner?: string; address?: string; conversationId?: string };
+};
+
+export type SessionCommandErrorCode =
+	"session_not_found" | "engine_unsupported" | "forbidden_channel" | "workspace_unavailable" | "busy" | "error";
+
+export type SessionCommandResult = {
+	type: "session_command_result";
+	requestId: string;
+	ok: boolean;
+	key: SessionKey;
+	/** open 时服务端实际采用的方式。 */
+	mode?: "local" | "shared" | "takeover";
+	code?: SessionCommandErrorCode;
+	error?: string;
+};
+
+/** 当前视图归属（与行列表帧脱钩）：携带稳定 `SessionKey` 与当前快照基线 `rev`。 */
+export type ViewChangedFrame = {
+	type: "view_changed";
+	activeKey?: SessionKey;
+	shared?: { owner: string; key: SessionKey; readOnly: boolean };
+	rev?: number;
+};
 
 /** 构造 `SessionKey`（id 只做 trim，不做大小写归一：展示要用原样）。 */
 export function sessionKeyOf(engine: EngineId, id: string): SessionKey {

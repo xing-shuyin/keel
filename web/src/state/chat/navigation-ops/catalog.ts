@@ -9,9 +9,10 @@
  */
 import type { MessageKey } from "../../../i18n/catalog";
 import type { ServerMessage } from "../../../types";
+import { sameSessionKey, type SessionKey } from "../../../../../shared/session";
 
-/** 与 `WorkspaceTransitionState["kind"]` 同一套值：协议里 `transition_progress.kind` 就是这四个。 */
-export type NavKind = "cwd" | "session" | "new_chat" | "conversation";
+/** 前四种与 `WorkspaceTransitionState["kind"]` 同值；`open_session` 走统一会话 key + requestId 判据。 */
+export type NavKind = "cwd" | "session" | "new_chat" | "conversation" | "open_session";
 
 /** op 启动时从当前状态抄下来的「基线身份」：只用来判「换没换」。 */
 export interface NavBaseline {
@@ -28,6 +29,10 @@ export interface NavSpec {
 	baseline: NavBaseline;
 	/** 超时后重试：由入口闭包把原命令再发一次（幂等）。 */
 	retry?: () => void;
+	/** `open_session` 幂等命令的 requestId，用于精确匹配 `session_command_result`。 */
+	requestId?: string;
+	/** `open_session` 目标稳定行身份（精确比较，禁子串匹配）。 */
+	targetKey?: SessionKey;
 }
 
 export interface NavCatalogEntry {
@@ -58,8 +63,6 @@ function frameConversationId(msg: ServerMessage): string | undefined {
 	switch (msg.type) {
 		case "snapshot":
 			return msg.state.conversationId;
-		case "session_rows":
-			return msg.activeId;
 		case "new_chat_result":
 			return msg.conversationId;
 		default:
@@ -68,6 +71,30 @@ function frameConversationId(msg: ServerMessage): string | undefined {
 }
 
 export const NAV_CATALOG: Record<NavKind, NavCatalogEntry> = {
+	open_session: {
+		start: { progress: 14, textKey: "transitionStreamingSession" },
+		deadlineMs: 30_000,
+		landed(spec, msg) {
+			if (msg.type !== "snapshot") return false;
+			// 纯精确比较（sameSessionKey），严禁子串 includes。
+			if (spec.targetKey && sameSessionKey(spec.targetKey, msg.state.sessionKey)) return true;
+			// 兼容共享视图：快照暂无 sessionKey 时按共享 conversationId 与目标 id 精确比较。
+			const sharedId = msg.state.sharedConversation?.conversationId;
+			if (sharedId && spec.targetKey && !msg.state.sessionKey) {
+				return spec.targetKey.id.trim().toLowerCase() === sharedId.trim().toLowerCase();
+			}
+			return false;
+		},
+		mine(spec, msg) {
+			if (msg.type === "session_command_result") {
+				return Boolean(spec.requestId && msg.requestId === spec.requestId);
+			}
+			if (msg.type === "transition_progress" && msg.target) {
+				return Boolean(spec.requestId && msg.target === spec.requestId);
+			}
+			return msg.type === "snapshot" && Boolean(spec.targetKey && sameSessionKey(spec.targetKey, msg.state.sessionKey));
+		},
+	},
 	cwd: {
 		start: { progress: 14, textKey: "transitionSwitchWorkspace" },
 		deadlineMs: 20_000,
@@ -91,8 +118,12 @@ export const NAV_CATALOG: Record<NavKind, NavCatalogEntry> = {
 					sameIdentity(target, normalizeNavTarget(msg.state.conversationId))
 				);
 			}
-			// 已缓存的会话切换走行帧的活动对话 id（客户端命中缓存时甚至不置过渡态）。
-			return msg.type === "session_rows" && sameIdentity(target, normalizeNavTarget(msg.activeId));
+			// 活动对话只认服务端的 `view_changed`（行帧不再带 activeId 旁路）。
+			if (msg.type !== "view_changed") return false;
+			return (
+				sameIdentity(target, normalizeNavTarget(msg.activeKey?.id)) ||
+				sameIdentity(target, normalizeNavTarget(msg.shared?.key.id))
+			);
 		},
 		mine: (spec, msg) =>
 			msg.type === "transition_progress" &&

@@ -5,6 +5,7 @@ export type { FileEntry };
 
 /** 一个项目的会话行帧（`session_rows`，按项目归一化键存）：行列表 + 分页下界。 */
 export interface SessionRowsFrame {
+	requestId?: string;
 	rows: SessionRow[];
 	/** 服务端还有没发出来的行（被分页条数截过）：侧栏据此显示「显示更多」。 */
 	hasMore?: boolean;

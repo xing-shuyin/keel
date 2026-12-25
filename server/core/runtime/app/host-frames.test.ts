@@ -146,12 +146,15 @@ describe("pi 会话行帧（旧 conversations 帧退场）", () => {
 
 		expect((ctx.sent as { type: string }[]).some((m) => m.type === "conversations")).toBe(false);
 		const frame = frameOf(ctx.sent, "session_rows");
-		expect(frame.activeId).toBe("c-1");
-		expect(frame.elsewhere?.map((item) => item.convId)).toEqual(["c-9"]);
+		// 行帧不再带 activeId / elsewhere 旁路：跨端运行信息并入各行 activity.elsewhere。
+		expect(frame).not.toHaveProperty("activeId");
+		expect(frame).not.toHaveProperty("elsewhere");
+		const elsewhereRow = frame.rows.find((r) => r.activity.elsewhere === "other");
+		expect(elsewhereRow?.title).toBe("别处");
+		expect(elsewhereRow?.project).toBe(ctx.project);
 		const persisted = frame.rows.find((r) => r.key.id === UUID_A)!;
 		expect(persisted.title).toBe("帮我修登录");
 		expect(persisted.resident).toBe(true);
-		expect(persisted.handleId).toBe("c-1");
 		expect(persisted.activity).toEqual({ streaming: true, pending: true, question: "" });
 		const draft = frame.rows.find((r) => r.key.id === "c-2") as SessionRow;
 		expect(draft.persisted).toBe(false);
@@ -231,8 +234,8 @@ describe("pi 会话行帧（旧 conversations 帧退场）", () => {
 		expect(frame.rows).toHaveLength(1);
 		expect(frame.rows[0]?.key.id).toBe(UUID_A);
 		expect(frame.rows[0]?.pinned).toBe(true);
-		// 不写对方席位的局部句柄（c-9）到 handleId，避免跨端 c-1 串号。
-		expect(frame.rows[0]?.handleId ?? frame.rows[0]?.key.id).toBe(UUID_A);
+		// 行身份只有 key：不把对方席位的局部句柄（c-9）写进行里，避免跨端串号。
+		expect(frame.rows[0]?.key.id).toBe(UUID_A);
 		expect(frame.rows[0]?.activity.elsewhere).toBe("desktop-1");
 		expect(frame.rows[0]?.activity.question).toBe("请选择方案");
 	});

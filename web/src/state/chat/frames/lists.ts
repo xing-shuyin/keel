@@ -10,17 +10,18 @@ import type { ServerMessage } from "../../../types";
 import { CANVAS_LIST_EVENT } from "../../../canvas-mentions";
 import { reconcileRemovedProjects } from ".././project-removal";
 export const listsFrames: FrameHandlerMap = {
+	view_changed: (ctx, msg) => {
+		ctx.dispatch({ type: "view_changed", ...(msg.activeKey ? { activeKey: msg.activeKey } : {}) });
+	},
 	// 会话行帧：一条会话 = 一行 = 一个 `SessionRow`（按项目存，带分页下界 `hasMore`）。
-	// 活动对话 id 与跨端运行列表（`elsewhere`）也随行帧来，是导航落地的唯一身份帧。
+	// 跨端运行信息已并入各行 `activity`；当前活动对话由快照的 `sessionKey` 表达。
 	session_rows: (ctx, msg) => {
-		if (msg.activeId) ctx.setSyncActiveId(msg.activeId);
 		ctx.dispatch({
 			type: "session_rows",
 			project: msg.project,
 			rows: msg.rows,
 			...(msg.hasMore ? { hasMore: true } : {}),
-			...(msg.elsewhere !== undefined ? { elsewhere: msg.elsewhere } : {}),
-			...(msg.activeId !== undefined ? { activeId: msg.activeId } : {}),
+			...("requestId" in msg && typeof msg.requestId === "string" ? { requestId: msg.requestId } : {}),
 		});
 	},
 	projects: (ctx, msg) => {

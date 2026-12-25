@@ -69,6 +69,8 @@ export interface ConversationRetry {
 export interface SnapshotConversationView {
 	conversationId: string;
 	sessionId: string;
+	/** 所属引擎 id（用于生成稳定 `SessionKey`）；pi 内核视图可缺省，缺省按 `"pi"`。 */
+	engine?: string;
 	sessionFile?: string;
 	/** 临时对话（会话在内存里，不落 `.jsonl`）：出帧时恒给布尔值。 */
 	isEphemeral?: boolean;

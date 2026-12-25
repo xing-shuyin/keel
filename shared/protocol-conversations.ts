@@ -91,4 +91,6 @@ export interface ElsewhereRunning {
 	isSubagent?: boolean;
 	/** 父对话在持有方内部的 id；客户端拼成 `elsewhere:<owner>:<parentId>` 认父行 */
 	parentId?: string;
+	/** 子代理父会话的稳定 SessionKey（跨端不用局部 parentId 猜父行）。 */
+	parentSessionKey?: import("./session.js").SessionKey;
 }

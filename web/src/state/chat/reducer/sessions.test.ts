@@ -25,20 +25,26 @@ function row(id: string): SessionRow {
 }
 
 describe("reduceSessions · session_rows（一条会话一行）", () => {
-	it("行帧同时落跨端运行列表（elsewhere）与活动对话 id", () => {
+	it("行帧落行列表并从行的 activity.elsewhere 派生 elsewhere；不改 activeConversationId", () => {
 		const next = reduceSessions(stateOf(), {
 			type: "session_rows",
 			project: "/proj/a",
-			rows: [row("a")],
-			elsewhere: [{ owner: "o1", convId: "a", title: "a", cwd: "/proj/a", isStreaming: true }],
-			activeId: "c-1",
+			rows: [{ ...row("a"), activity: { streaming: true, elsewhere: "o1" } }],
 		})!;
-		expect(next.elsewhere).toEqual([{ owner: "o1", convId: "a", title: "a", cwd: "/proj/a", isStreaming: true }]);
-		expect(next.activeConversationId).toBe("c-1");
-		// 不带这两个字段的行帧不动已有值
+		expect(next.elsewhere).toEqual([
+			expect.objectContaining({
+				owner: "o1",
+				convId: "a",
+				sessionId: "a",
+				cwd: "/proj/alpha",
+				isStreaming: true,
+				engine: "codex",
+			}),
+		]);
+		expect(next.activeConversationId).toBe("");
+		// 没有跨端运行的行帧把 elsewhere 清空
 		const second = reduceSessions(next, { type: "session_rows", project: "/proj/a", rows: [row("a")] })!;
-		expect(second.elsewhere).toEqual([{ owner: "o1", convId: "a", title: "a", cwd: "/proj/a", isStreaming: true }]);
-		expect(second.activeConversationId).toBe("c-1");
+		expect(second.elsewhere).toEqual([]);
 	});
 
 	it("按项目归一化键存行列表 + 分页下界", () => {
@@ -55,17 +61,12 @@ describe("reduceSessions · session_rows（一条会话一行）", () => {
 		expect(next.sessionRows![key].hasMore).toBe(true);
 	});
 
-	it("共享视图期间 session_rows 的本地 activeId 不覆盖当前共享会话高亮", () => {
-		const viewing = {
-			...stateOf(),
-			activeConversationId: "uuid-alpha",
-			state: { sharedConversation: { owner: "o1", conversationId: "c-2", readOnly: false } } as any,
-		};
+	it("行帧不覆盖当前活动对话（活动对话只认快照 sessionKey / view_changed）", () => {
+		const viewing = { ...stateOf(), activeConversationId: "uuid-alpha" };
 		const next = reduceSessions(viewing, {
 			type: "session_rows",
 			project: "/proj/a",
-			rows: [row("uuid-alpha")],
-			activeId: "local-blank",
+			rows: [row("uuid-alpha"), row("other")],
 		})!;
 		expect(next.activeConversationId).toBe("uuid-alpha");
 	});
@@ -84,7 +85,7 @@ describe("reduceSessions · session_rows（一条会话一行）", () => {
 		expect(second.sessionRows![key].hasMore).toBeUndefined();
 	});
 
-	it("缓存乐观切换期间，迟到的旧 activeId 不会把活动对话回退", () => {
+	it("缓存乐观切换期间，迟到的行帧不会把活动对话回退", () => {
 		const cached = {
 			...stateOf(),
 			stateFromCache: true,
@@ -95,16 +96,8 @@ describe("reduceSessions · session_rows（一条会话一行）", () => {
 			type: "session_rows",
 			project: "/proj/a",
 			rows: [row("a"), row("b")],
-			activeId: "a",
 		})!;
 		expect(stale.activeConversationId).toBe("b");
-		const confirmed = reduceSessions(stale, {
-			type: "session_rows",
-			project: "/proj/a",
-			rows: [row("a"), row("b")],
-			activeId: "b",
-		})!;
-		expect(confirmed.activeConversationId).toBe("b");
 	});
 
 	it("乐观删会话 / 删项目同步摘掉行帧里的行，不留幽灵行", () => {

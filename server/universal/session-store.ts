@@ -199,6 +199,79 @@ export class UniversalSessionStore {
 			await Promise.all(tails);
 	}
 
+	/**
+	 * 启动期一次性全量搬迁老布局会话：`universal-sessions/<hash>/*.json`（没有引擎层）
+	 * → `universal-sessions/<engine>/<hash>/*.json`。原来只在用户点开那个项目时懒迁移
+	 * （`importLegacy`），升级后没点开的项目就等于「丢」了。幂等，可反复调用。
+	 *
+	 * `knownEngines` 用来跳过兄弟引擎目录（那些目录下是 hash 子目录，不是会话文件）。
+	 * 返回搬进与未能定位 cwd 的条数；单文件失败只计数，不影响其他文件。
+	 */
+	importAllLegacyConversations(
+		knownEngines: readonly string[] = [],
+		unownedEngine = "claude",
+	): { imported: number; pending: number } {
+		let imported = 0;
+		let pending = 0;
+		const legacyRoot = join(this.baseDir, "..");
+		let names: string[];
+		try {
+			names = readdirSync(legacyRoot);
+		} catch {
+			return { imported, pending };
+		}
+		const skip = new Set([this.engine, ...knownEngines]);
+		for (const name of names) {
+			if (skip.has(name)) continue;
+			const dir = join(legacyRoot, name);
+			let files: string[];
+			try {
+				if (!statSync(dir).isDirectory()) continue;
+				files = readdirSync(dir);
+			} catch {
+				continue;
+			}
+			// 老布局桶下直接是会话 `.json`；没有就不是桶，别乱动。
+			if (!files.some((f) => f.endsWith(".json"))) continue;
+			for (const file of files) {
+				if (!file.endsWith(".json")) continue;
+				const path = join(dir, file);
+				try {
+					const conv = JSON.parse(readFileSync(path, "utf-8")) as UniversalConversation;
+					if (!conv || typeof conv.id !== "string" || !Array.isArray(conv.messages)) continue;
+					// 有 engine 的会话只归那个引擎；没 engine 的老会话是单引擎时代的，只归默认引擎，别每个引擎各抄一份。
+					if (conv.engine ? conv.engine !== this.engine : this.engine !== unownedEngine) continue;
+					const cwd = typeof conv.cwd === "string" ? conv.cwd : "";
+					if (!cwd) {
+						pending++;
+						continue;
+					}
+					const dest = this.convPath(cwd, conv.id);
+					if (!conv.engine) {
+						const marker = `${dest}.legacy-imported`;
+						if (existsSync(marker)) continue;
+						const importedConv = { ...conv, driverSessionId: undefined };
+						if (!existsSync(dest)) {
+							this.saveConversationSync(cwd, importedConv);
+							imported++;
+						}
+						if (existsSync(dest)) writeJsonAtomicSync(marker, { imported: true });
+						continue;
+					}
+					if (!existsSync(dest)) {
+						this.saveConversationSync(cwd, conv);
+						imported++;
+					}
+					// 写成功才删源：源文件是真值，删早了就没了。
+					unlinkSync(path);
+				} catch {
+					pending++;
+				}
+			}
+		}
+		return { imported, pending };
+	}
+
 	private importLegacy(cwd: string): void {
 		const hash = createHash("sha256").update(normalizePathKey(cwd)).digest("hex").slice(0, 16);
 		const legacyDir = join(this.baseDir, "..", hash);

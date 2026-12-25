@@ -2,6 +2,7 @@
  * 宿主 → Web 的服务端消息协议（ServerMessage 联合）。
  * 从 protocol.ts 按域拆出；protocol.ts 继续作为统一出口。
  */
+import type { SessionCommandResult, ViewChangedFrame } from "./session.js";
 import type {
 	AgentEngineCapabilities,
 	BgServer,
@@ -13,7 +14,6 @@ import type {
 	CanvasTriggerView,
 	CommandDef,
 	DshPermissionOption,
-	ElsewhereRunning,
 	EngineStatus,
 	FileEntry,
 	FileSearchResult,
@@ -72,6 +72,8 @@ import type {
 import type { SessionTreeNavigateResult, SessionTreeView } from "./protocol-session-tree.js";
 
 export type ServerMessage =
+	| SessionCommandResult
+	| ViewChangedFrame
 	| { type: "new_chat_result"; requestId: string; conversationId?: string; ok: boolean }
 	| {
 			type: "canvas_list_result";
@@ -302,9 +304,8 @@ export type ServerMessage =
 			rows: SessionRow[];
 			hasMore?: boolean;
 			/** 跨端运行列表（别的客户端 / 离线席位正在跑的对话；行帧同时承担 `elsewhere` 的单源）。 */
-			elsewhere?: ElsewhereRunning[];
-			/** 活动对话 id（本客户端当前对话；行帧同时承担导航落地的活动身份）。 */
-			activeId?: string;
+			/** 触发本次扫描的 `list_sessions.requestId` 原样回传（自动补推不带）。 */
+			requestId?: string;
 	  }
 	/** Filename matches for the global search panel (reqId echo). Always sent
 	 *  in reply to a search_files request — ok:false means the walk failed. */

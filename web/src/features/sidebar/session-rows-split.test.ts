@@ -54,7 +54,7 @@ describe("splitSessionRows · 空白草稿", () => {
 			"/proj/a": {
 				rows: [
 					row("codex", "blank-idle", blank),
-					row("codex", "blank-active", { ...blank, handleId: "c-1" }),
+					row("codex", "blank-active", blank),
 					row("codex", "blank-stream", { ...blank, activity: { streaming: true } }),
 					row("codex", "blank-child", {
 						...blank,
@@ -64,7 +64,7 @@ describe("splitSessionRows · 空白草稿", () => {
 				],
 			},
 		};
-		expect(splitSessionRows(frames, norm, "c-1").running.map((r) => r.key.id)).toEqual([
+		expect(splitSessionRows(frames, norm, "blank-active").running.map((r) => r.key.id)).toEqual([
 			"blank-active",
 			"blank-stream",
 			"blank-child",
@@ -97,25 +97,30 @@ describe("conversationOrderTargets / findSessionRow（排序目标与行查找�
 			lineage: { parent: { engine: "pi", id: "u-parent" }, depth: 1, childCount: 0 },
 			address: "/s/child.jsonl",
 		});
-		const resident = row("pi", "u-parent", { project: "/proj/a", resident: true, handleId: "c-7", editedAt: 100 });
+		const resident = row("pi", "u-parent", { project: "/proj/a", resident: true, editedAt: 100 });
 		const codex = row("codex", "conv-9", { project: "/proj/b" });
 		const targets = conversationOrderTargets({
 			"/proj/a": { rows: [resident, child] },
 			"/proj/b": { rows: [codex] },
 		});
 		const byId = new Map(targets.map((t) => [`${t.id}`, t]));
-		expect(byId.get("c-7")).toMatchObject({ cwd: "/proj/a", sessionId: "u-parent", editedAt: 100 });
-		expect(byId.get("c-7")?.sessionFile).toBeUndefined();
-		expect(byId.get("u-child")).toMatchObject({ sessionId: "u-child", sessionFile: "/s/child.jsonl", parentId: "c-7" });
+		expect(byId.get("u-parent")).toMatchObject({ cwd: "/proj/a", sessionId: "u-parent", editedAt: 100 });
+		expect(byId.get("u-parent")?.sessionFile).toBeUndefined();
+		expect(byId.get("u-child")).toMatchObject({
+			sessionId: "u-child",
+			sessionFile: "/s/child.jsonl",
+			parentId: "u-parent",
+		});
 		expect(byId.get("conv-9")).toMatchObject({ cwd: "/proj/b", sessionId: "conv-9" });
 		expect(byId.get("conv-9")?.sessionFile).toBeUndefined();
 	});
 
-	it("findSessionRow 认 rowId 与 key.id（大小写不敏感）；findSessionRowBySessionId 不认句柄 id", () => {
-		const resident = row("pi", "ABC-uuid", { resident: true, handleId: "c-3" });
+	it("findSessionRow / findSessionRowBySessionId 认 key.id（大小写不敏感），未知 id 返回 undefined", () => {
+		const resident = row("pi", "ABC-uuid", { resident: true });
 		const frames = { "/proj/a": { rows: [resident] } };
-		expect(findSessionRow(frames, "c-3")?.key.id).toBe("ABC-uuid");
+		expect(findSessionRow(frames, "ABC-uuid")?.key.id).toBe("ABC-uuid");
 		expect(findSessionRow(frames, "abc-uuid")?.key.id).toBe("ABC-uuid");
+		expect(findSessionRow(frames, "c-3")).toBeUndefined();
 		expect(findSessionRowBySessionId(frames, "ABC-uuid")?.key.id).toBe("ABC-uuid");
 		expect(findSessionRowBySessionId(frames, "c-3")).toBeUndefined();
 		expect(findSessionRow(undefined, "x")).toBeUndefined();

@@ -137,7 +137,16 @@ export function reduceSnapshots(state: ChatState, action: Action): ChatState | u
 		case "engines_status":
 			return { ...state, engines: action.engines };
 		case "snapshot": {
-			if (!snapshotMatchesPendingNav(state.transition, action.state, state.state?.conversationId)) {
+			// `transition.target` 若为目标 sessionKey.id，则允许其快照落地（即使它与 conversationId 不同）。
+			const targetMatchesKey = Boolean(
+				state.transition?.target &&
+				action.state.sessionKey &&
+				normNav(state.transition.target) === normNav(action.state.sessionKey.id),
+			);
+			if (
+				!targetMatchesKey &&
+				!snapshotMatchesPendingNav(state.transition, action.state, state.state?.conversationId)
+			) {
 				const cached = upsertCachedState(state.cachedStates, state.cachedStateOrder, action.state);
 				return { ...state, ...cached };
 			}
@@ -190,6 +199,7 @@ export function reduceSnapshots(state: ChatState, action: Action): ChatState | u
 				...state,
 				ready: true,
 				state: reconciled.state,
+				...(reconciled.state.sessionKey ? { activeSessionKey: reconciled.state.sessionKey } : {}),
 				stateFromCache: false,
 				...nextCache,
 				optimisticQueue: reconciled.tracker,
@@ -251,6 +261,7 @@ export function reduceSnapshots(state: ChatState, action: Action): ChatState | u
 				...state,
 				ready: true,
 				state: merged,
+				...(merged.sessionKey ? { activeSessionKey: merged.sessionKey } : {}),
 				stateFromCache: false,
 				...upsertCachedState(state.cachedStates, state.cachedStateOrder, merged),
 				reaskConversationId: nextReaskConversationId(state.reaskConversationId, merged),

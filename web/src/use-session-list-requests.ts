@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { SessionRow, SessionRowsFrame } from "./types";
 import { normalizeSessionPathKey } from "./use-chat";
 
-type Request = { type: "list_sessions"; path?: string; limit?: number };
+type Request = { type: "list_sessions"; path?: string; limit?: number; requestId?: string };
 /**
  * 按项目发 `list_sessions` 并等**会话行帧**（`session_rows`）作答：
  * 回执唯一判据 = `sessionRows[项目]` 换了一份新行列表（同一个项目只按「有新答案」结账，
@@ -42,6 +42,7 @@ export function useSessionListRequests({
 				deadline: number;
 				/** 在飞请求的条数：「同一个请求」才算重复，翻页（要得更多）必须放行。 */
 				limit?: number;
+				requestId?: string;
 				timedOut?: boolean;
 			}
 		>(),
@@ -80,8 +81,11 @@ export function useSessionListRequests({
 	}, [scope, expire]);
 	useEffect(() => {
 		for (const [key, item] of requests.current) {
-			const response = sessionRows?.[key]?.rows;
-			if (response === undefined || response === item.baseline) continue;
+			const frame = sessionRows?.[key];
+			const response = frame?.rows;
+			// 带 requestId 的请求只认对应 requestId 的回执帧，不被并发请求或自动补推帧结账。
+			if (item.requestId ? frame?.requestId !== item.requestId : response === undefined || response === item.baseline)
+				continue;
 			clearTimeout(item.timer);
 			requests.current.delete(key);
 			setPending((prev) => remove(prev, key));
@@ -98,11 +102,13 @@ export function useSessionListRequests({
 			// **先发，再换账**：`send` 失败时上一轮的条目与定时器都必须原样留着。反过来（先摘定时器
 			// 再 send）会让失败路径留下「有条目、没定时器」的僵尸，`pending` 永远卡死 →「显示更多」
 			// 永久 disabled，直到断线/重连（scope 变化）才恢复。
-			if (!send(message)) return false;
+			const requestId = message.requestId ?? `ls-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
+			const outgoing = { ...message, requestId };
+			if (!send(outgoing)) return false;
 			if (previous) clearTimeout(previous.timer);
 			const baseline = state.sessionRows?.[key]?.rows;
 			const timer = setTimeout(() => expire(key), 20000);
-			requests.current.set(key, { baseline, timer, deadline: Date.now() + 20000, limit: message.limit });
+			requests.current.set(key, { baseline, timer, deadline: Date.now() + 20000, limit: outgoing.limit, requestId });
 			setPending((prev) => new Set(prev).add(key));
 			setFailed((prev) => remove(prev, key));
 			return true;

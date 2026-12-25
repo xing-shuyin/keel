@@ -21,6 +21,12 @@ import {
 	subagentVerdictBadge,
 } from "./RowWidgets";
 
+let __navReqSeq = 0;
+function newNavRequestId(): string {
+	__navReqSeq += 1;
+	return `nav-${Date.now().toString(36)}-${__navReqSeq.toString(36)}`;
+}
+
 export interface ConversationRowProps {
 	item: ConvRowItem;
 	projectPath?: string;
@@ -46,7 +52,9 @@ export interface ConversationRowProps {
 			| { type: "peek_elsewhere_question"; owner: string; id: string }
 			| { type: "dismiss_conversation"; id: string; withFinishedSubagents?: boolean; force?: boolean; owner?: string }
 			| { type: "delete_session"; path: string; engine?: EngineId }
-			| { type: "stop_subagent"; id: string },
+			| { type: "stop_subagent"; id: string }
+			| import("../../../types").OpenSessionCommand
+			| import("../../../types").SessionCommand,
 	) => boolean;
 	toggleSubagents: (id: string) => void;
 	presetNames?: Record<string, string>;
@@ -63,7 +71,12 @@ export interface ConversationRowProps {
 	setRenaming: Dispatch<SetStateAction<string | null>>;
 	renameDraft: string;
 	setRenameDraft: Dispatch<SetStateAction<string>>;
-	commitRename: (key: string, msg: { type: "rename_conversation"; id: string }, id: string, prevTitle: string) => void;
+	commitRename: (
+		key: string,
+		msg: import("../../../../../shared/session.js").SessionCommand,
+		id: string,
+		prevTitle: string,
+	) => void;
 	cancelRename: () => void;
 	finishedSubagentCount: (list: SessionRow[], parentId: string) => number;
 	countRunningSubagentDescendants: (list: SessionRow[], scopeId?: string) => number;
@@ -218,11 +231,32 @@ export function ConversationRow({
 					onClick={
 						canClick
 							? () => {
+									if (!isScheduler && elseOwner && !isPseudo) {
+										panelSend({
+											type: "open_session_command",
+											key: c.key,
+											requestId: newNavRequestId(),
+											...(rowFile || elseConvId
+												? {
+														hint: {
+															owner: elseOwner as string,
+															...(rowFile ? { address: rowFile } : {}),
+															conversationId: String(sharedConvId || elseConvId),
+														},
+													}
+												: { hint: { owner: elseOwner as string, conversationId: String(sharedConvId || elseConvId) } }),
+										});
+										return;
+									}
 									if (rowFile) {
 										panelSend({
-											type: "switch_session",
-											path: rowFile,
-											...(rowStableSessionId || elseConvId ? { sessionId: rowStableSessionId || elseConvId } : {}),
+											type: "open_session_command",
+											key: c.key,
+											requestId: newNavRequestId(),
+											hint: {
+												...(rowFile ? { address: rowFile } : {}),
+												conversationId: String(elseConvId || c.key.id || ""),
+											},
 										});
 										return;
 									}
@@ -455,12 +489,27 @@ export function ConversationRow({
 					clearConversationUnread(v.id);
 					if (v.sessionId) clearConversationUnread(v.sessionId);
 					if (v.address) clearConversationUnread(v.address);
-					if (!active)
+					if (!active && c.key) {
+						panelSend({
+							type: "open_session_command",
+							key: c.key,
+							requestId: newNavRequestId(),
+							...(v.address || v.id
+								? {
+										hint: {
+											...(v.address ? { address: v.address } : {}),
+											conversationId: v.id,
+										},
+									}
+								: {}),
+						});
+					} else if (!active) {
 						panelSend({
 							type: "switch_conversation",
 							id: v.id,
 							...(v.engine ? { engine: v.engine } : {}),
 						});
+					}
 				}}
 			>
 				<div className="conv-main-col">
@@ -491,12 +540,14 @@ export function ConversationRow({
 								onKeyDown={(e) => {
 									e.stopPropagation();
 									if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-										commitRename(`conv:${v.id}`, { type: "rename_conversation", id: v.id }, v.id, c.title);
+										commitRename(`conv:${v.id}`, { type: "session_command", key: c.key, op: "rename" }, v.id, c.title);
 									} else if (e.key === "Escape") {
 										cancelRename();
 									}
 								}}
-								onBlur={() => commitRename(`conv:${v.id}`, { type: "rename_conversation", id: v.id }, v.id, c.title)}
+								onBlur={() =>
+									commitRename(`conv:${v.id}`, { type: "session_command", key: c.key, op: "rename" }, v.id, c.title)
+								}
 							/>
 						) : (
 							<span className="conv-title-text" title={c.title}>
@@ -614,30 +665,16 @@ export function ConversationRow({
 						key,
 						t("deleteSession"),
 						t("deleteSessionConfirm"),
-						() =>
-							panelSend({
-								type: "delete_session",
-								path: v.address ?? "",
-								...(v.engine ? { engine: v.engine } : {}),
-							}),
+						() => panelSend({ type: "session_command", key: c.key, op: "delete" }),
 						<FiTrash2 />,
 					);
 				}
 				if (nAll === 0 && !v.isStreaming) {
-					if (false) {
-						return delButton(
-							key,
-							t("dismissConversation"),
-							t("dismissTerminalsConfirm"),
-							() => panelSend({ type: "dismiss_conversation", id: v.id, force: true }),
-							<FiX />,
-						);
-					}
 					return delButton(
 						key,
 						t("dismissConversation"),
 						t("dismissConversationConfirm"),
-						() => panelSend({ type: "dismiss_conversation", id: v.id }),
+						() => panelSend({ type: "session_command", key: c.key, op: "close" }),
 						<FiX />,
 						!v.nativeCli,
 					);

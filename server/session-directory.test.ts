@@ -174,14 +174,12 @@ describe("SessionDirectory（跨引擎冷启动目录，无落盘 index.json）"
 				resident: true,
 				activity: { streaming: true },
 				address: "/agent/sessions/proj/2026-12-22_abc.jsonl",
-				handleId: "c-7",
 			},
 		]);
 		expect(directory.findRunningConversation("/agent/sessions/proj/2026-12-22_abc.jsonl", "pi")?.conv.isStreaming).toBe(
 			true,
 		);
 		expect(directory.findRunningConversation("sess-uuid", "pi")?.conv.title).toBe("历史行");
-		expect(directory.findRunningConversation("c-7", "pi")?.conv.id).toBe("c-7");
 		expect(directory.findRunningConversation("sess-uuid", "claude")).toBeUndefined();
 	});
 });
@@ -296,26 +294,14 @@ describe("SessionFrameView · 会话行（session_rows 跨引擎聚合）", () =
 		expect(view.mergedSessionRows("/p1")).toBeUndefined();
 	});
 
-	it("行帧同时带跨引擎 elsewhere（打引擎标）与 activeId（CLI 覆盖期取 pi）", () => {
+	it("合并行帧只带各引擎的会话行（elsewhere / activeId 旁路已删）", () => {
 		const view = new SessionFrameView(["pi", "codex"]);
-		const w = (owner: string) => ({ owner, convId: owner }) as never;
-		view.recordSessionRows("pi", "/repo/app", [row("pi", "p1")], undefined, {
-			elsewhere: [w("o1")],
-			activeId: "c-1",
-		});
-		view.recordSessionRows("codex", "/repo/app", [row("codex", "c1")], undefined, {
-			elsewhere: [w("o2")],
-			activeId: "conv-2",
-		});
-		const plain = view.mergedSessionRows("/repo/app", { activeEngine: "codex", cliOverlay: false })!;
-		expect(plain.activeId).toBe("conv-2");
-		expect((plain.elsewhere as Array<{ owner: string; engine?: string }>).map((x) => `${x.engine}:${x.owner}`)).toEqual(
-			["pi:o1", "codex:o2"],
-		);
-		const overlay = view.mergedSessionRows("/repo/app", { activeEngine: "codex", cliOverlay: true })!;
-		expect(overlay.activeId).toBe("c-1");
-		// 无 overlay 参数（旧调用口径）时 activeId 为空、elsewhere 仍合并
-		expect(view.mergedSessionRows("/repo/app")?.activeId).toBe("");
+		view.recordSessionRows("pi", "/repo/app", [row("pi", "p1")]);
+		view.recordSessionRows("codex", "/repo/app", [row("codex", "c1")]);
+		const merged = view.mergedSessionRows("/repo/app")!;
+		expect(merged.rows.map((r) => r.key.id).sort()).toEqual(["c1", "p1"]);
+		expect(merged).not.toHaveProperty("activeId");
+		expect(merged).not.toHaveProperty("elsewhere");
 	});
 
 	it("跨引擎子代理行按父行归属项目：父行不在本项目就丢掉，按父 id 重算子代理计数", () => {

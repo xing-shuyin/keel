@@ -7,6 +7,7 @@ import type { QueuedPromptAttachment } from "./protocol-attachments.js";
 import type { SchedulerTaskInput } from "./protocol-scheduler.js";
 import type { SessionTreeFilter } from "./protocol-session-tree.js";
 import type { RemoteSshProbeParams } from "./protocol-remote.js";
+import type { OpenSessionCommand, SessionCommand } from "./session.js";
 import type {
 	CanvasGraph,
 	CanvasTriggerDraft,
@@ -35,6 +36,8 @@ import type {
 } from "./protocol.js";
 
 export type ClientMessage =
+	| SessionCommand
+	| OpenSessionCommand
 	| { type: "hello"; clientId: string; protocolVersion?: number; locale?: string }
 	| { type: "canvas_list" }
 	| { type: "canvas_load"; id: string; requestId?: string }
@@ -266,7 +269,7 @@ export type ClientMessage =
 	| { type: "get_state"; rev?: number }
 	| { type: "get_tool_info"; name: string }
 	| { type: "get_tool_prompt"; name: string }
-	| { type: "list_sessions"; path?: string; limit?: number }
+	| { type: "list_sessions"; path?: string; limit?: number; requestId?: string }
 	| { type: "switch_session"; path: string; sessionId?: string; independent?: boolean; engine?: EngineId }
 	| { type: "switch_conversation"; id: string; engine?: EngineId }
 	| { type: "take_over_conversation"; owner: string; id: string }

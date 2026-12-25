@@ -179,7 +179,7 @@ describe("通用引擎影子会话行（P1b-1 常发）", () => {
 });
 
 describe("通用引擎会话行 · 目标项目 / hasMore（旧 sessions 帧退场）", () => {
-	it("行帧带本席位的 elsewhere 与 activeId", () => {
+	it("行帧不再带 elsewhere / activeId 旁路字段（跨端运行信息并入行）", () => {
 		const { host, sent } = hostOf({
 			disk: [conv("a")],
 			elsewhere: [{ owner: "other-client", convId: "a" }],
@@ -187,8 +187,9 @@ describe("通用引擎会话行 · 目标项目 / hasMore（旧 sessions 帧退�
 		});
 		emitUniversalShadowSessionRows(host, "codex");
 		const frame = rowsOf(sent);
-		expect(frame.activeId).toBe("a");
-		expect(frame.elsewhere).toEqual([{ owner: "other-client", convId: "a" }]);
+		expect(frame).not.toHaveProperty("activeId");
+		expect(frame).not.toHaveProperty("elsewhere");
+		expect(frame.rows.map((r) => r.key.id)).toEqual(["a"]);
 	});
 
 	it("按目标项目出帧：只认该项目的内存对话，hasMore 透传", () => {
@@ -234,8 +235,8 @@ describe("通用引擎会话行 · 目标项目 / hasMore（旧 sessions 帧退�
 		emitUniversalShadowSessionRows(host, "codex");
 		const frame = rowsOf(sent);
 		expect(frame.rows).toHaveLength(1);
-		// 匹配本地行时不把 elsewhere 的句柄写进 handleId（有效 id 回退 key.id），绝不串成持有方局部 convId。
-		expect(frame.rows[0]?.handleId ?? frame.rows[0]?.key.id).toBe("a");
+		// 匹配本地行时行身份只有 key：绝不把对方席位的局部 convId 写进行里。
+		expect(frame.rows[0]?.key.id).toBe("a");
 		expect(frame.rows[0]?.activity.elsewhere).toBe("other-client");
 		expect(frame.rows[0]?.activity.streaming).toBe(true);
 	});

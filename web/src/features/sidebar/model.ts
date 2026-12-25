@@ -30,6 +30,8 @@ export interface LeftPanelProps {
 	connectionEpoch?: number;
 	panelSend: (
 		msg:
+			| import("../../../../shared/session.js").OpenSessionCommand
+			| import("../../../../shared/session.js").SessionCommand
 			| { type: "new_chat"; cwd?: string; engine?: EngineId }
 			| { type: "new_cli_chat"; config: NativeCliConfig; cwd?: string }
 			| { type: "list_sessions"; path?: string; limit?: number }

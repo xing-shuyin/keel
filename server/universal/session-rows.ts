@@ -168,7 +168,6 @@ export function emitUniversalShadowSessionRows(
 		limit: setUniversalSessionListLimit(host, project),
 		...(options.hasMore ? { hasMore: true } : {}),
 		elsewhere: host.elsewhere?.() ?? [],
-		activeId: host.activeConversationId?.() ?? "",
 		activity: (key) => {
 			const conv = host.conversations().get(key.id);
 			const question = questionByConversation.get(key.id);

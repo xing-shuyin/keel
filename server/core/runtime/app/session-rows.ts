@@ -41,8 +41,8 @@ export interface PiShadowSessionRowsInput {
 	hasMore?: boolean;
 	/** 跨端运行列表（别的客户端 / 离线席位正在跑的对话）。 */
 	elsewhere?: readonly ElsewhereRunning[];
-	/** 活动对话 id（本席位当前对话）。 */
-	activeId?: string;
+	/** `list_sessions.requestId` 回执透传。 */
+	requestId?: string;
 }
 
 function entryParent(entry: HistoryEntry): string | undefined {
@@ -56,10 +56,6 @@ export function emitPiShadowSessionRows(input: PiShadowSessionRowsInput): void {
 	const keyOf = (id: string): SessionKey => sessionKeyOf(engine, id);
 	const project = input.cwd;
 	const normId = (id: string): string => id.trim().toLowerCase();
-
-	// 驻留句柄：对话 id（`c-N`）→ 会话 id；命中盘上条目时把句柄挂到那一行（过渡字段，P2 删）。
-	const handleBySessionId = new Map<string, string>();
-	for (const fact of input.facts) handleBySessionId.set(normId(piSessionIdOfFact(fact)), fact.id);
 
 	const factBySessionId = new Map<string, ConversationFrameFact>();
 	for (const fact of input.facts) factBySessionId.set(normId(piSessionIdOfFact(fact)), fact);
@@ -80,7 +76,6 @@ export function emitPiShadowSessionRows(input: PiShadowSessionRowsInput): void {
 		// 父指针单一源：子会话转录里的 `keel/subagent-link`；对话事实只做内存镜像。
 		const entryParentId = entryParent(entry);
 		const parent = entryParentId ? keyOf(entryParentId) : factParentOf(fact);
-		const handleId = handleBySessionId.get(normId(entry.id));
 		const factBadges = factBadgesOf(fact);
 		const badges = {
 			...(entry.channel ? { channel: entry.channel } : {}),
@@ -102,7 +97,6 @@ export function emitPiShadowSessionRows(input: PiShadowSessionRowsInput): void {
 			...(parent ? { parent, depth: entryParentId ? (entry.subagentDepth ?? 1) : 1 } : {}),
 			...(Object.keys(badges).length > 0 ? { badges } : {}),
 			address: entry.sessionFile,
-			...(handleId ? { handleId } : {}),
 			persisted: true,
 		};
 	});
@@ -132,7 +126,6 @@ export function emitPiShadowSessionRows(input: PiShadowSessionRowsInput): void {
 				...(parent ? { parent, depth: 1 } : {}),
 				...(fact.sessionFile ? { address: fact.sessionFile } : {}),
 				...(Object.keys(badges).length > 0 ? { badges } : {}),
-				handleId: fact.id,
 				persisted: false,
 				...(fact.isEphemeral ? { ephemeral: true } : {}),
 			});
@@ -155,7 +148,7 @@ export function emitPiShadowSessionRows(input: PiShadowSessionRowsInput): void {
 			residency,
 			...(input.hasMore ? { hasMore: true } : {}),
 			...(input.elsewhere !== undefined ? { elsewhere: [...input.elsewhere] } : {}),
-			...(input.activeId !== undefined ? { activeId: input.activeId } : {}),
+			...(input.requestId !== undefined ? { requestId: input.requestId } : {}),
 			activity: (key) => {
 				const fact = factById.get(normId(key.id));
 				if (!fact) return {};

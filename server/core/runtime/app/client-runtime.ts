@@ -68,6 +68,8 @@ export class ClientRuntime {
 	private worktreeInfo: WorktreeInfo | null = null; // 工作树全貌：工作树域的发布口写它，刷新/删除都从这里读「当前是哪个」。
 	/** 沙盒全貌：`null` = 不是沙盒（宿主写）。 */ private sandboxInfo: SandboxInfo | null = null;
 	/** 会话列表条数：`sessions` 帧与 `setSessionListLimit` 共读。 */ readonly sessionLimits = new Map<string, number>();
+	/** `list_sessions` 回执关联号（按归一化项目路径记录，随下一次该项目行帧带回并消费）。 */ readonly sessionListRequestIds =
+		new Map<string, string>();
 	/** 历史列表扫盘代次：同一项目并发扫盘时，旧帧不能覆盖已经发出的新帧。 */
 	private readonly sessionScanGen = new Map<string, { started: number; delivered: number }>();
 	private readonly turnLifecycle: ClientTurnLifecycle;

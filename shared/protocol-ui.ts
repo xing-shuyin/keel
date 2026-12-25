@@ -2,6 +2,7 @@
  * Web UI 的对话内容块 / 宿主状态 / 引擎状态协议。
  * 从 protocol.ts 按域拆出；protocol.ts 继续作为统一出口。
  */
+import type { SessionKey } from "./session.js";
 import type {
 	ContextCategoryUsage,
 	NativeCliConversation,
@@ -151,6 +152,8 @@ export interface EngineStatus {
 }
 
 export interface UiState {
+	/** 当前会话的稳定行身份（与行列表 SessionRow.key 同口径；未就绪时可缺省）。 */
+	sessionKey?: SessionKey;
 	nativeCli?: NativeCliConversation;
 	sharedConversation?: {
 		owner: string;

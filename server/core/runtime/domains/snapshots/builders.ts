@@ -1,4 +1,5 @@
 import type { SandboxInfo, UiState, WorktreeInfo } from "../../../../../shared/protocol.js";
+import type { SessionKey } from "../../../../../shared/session.js";
 import type {
 	SnapshotConversationView,
 	SnapshotEnvView,
@@ -46,6 +47,10 @@ export function buildSnapshotState(rev: number, env: SnapshotEnvView, conv: Snap
 		};
 	return {
 		...base,
+		sessionKey: {
+			engine: (conv.engine ?? "pi") as SessionKey["engine"],
+			id: conv.sessionId || conv.conversationId,
+		},
 		...(env.workspaceRoots ? { workspaceRoots: [...env.workspaceRoots] } : {}),
 		...(env.homeDir ? { homeDir: env.homeDir } : {}),
 		...(env.desktopDir ? { desktopDir: env.desktopDir } : {}),

@@ -1,14 +1,14 @@
 /**
  * `SessionRow` 的读取辅助（单源）：侧栏到处要的「行 id / 地址 / 父子边 / 运行态」都从这里取。
  *
- * 为什么不直接写 `row.key.id` / `row.lineage?.parent?.id`：这些读法各有**约定**（句柄 id 优先、
- * 地址缺省回落到 key.id、临时对话只认 `ephemeral` 而不是 `!persisted`…），散在 8 个文件里改一次就会漏一处。
+ * 为什么不直接写 `row.key.id` / `row.lineage?.parent?.id`：这些读法各有**约定**（地址缺省回落到
+ * key.id、临时对话只认 `ephemeral` 而不是 `!persisted`…），散在 8 个文件里改一次就会漏一处。
  */
 import type { SessionRow } from "../../types";
 
-/** 行 id：驻留会话用引擎句柄 id（pi 的对话 id），否则用会话 key。旧命令与激活态都认它。 */
+/** 行 id：会话 key 的 id（`handleId` 旁路已删，会话身份只有 `key`）。 */
 export function rowId(row: SessionRow): string {
-	return row.handleId ?? row.key.id;
+	return row.key.id;
 }
 
 /** 行的存储地址：pi = 转录文件路径；其余引擎 = 会话 key（也是 `switch_session` 的 path）。 */

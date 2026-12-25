@@ -1,35 +1,36 @@
+import type { ElsewhereRunning } from "../../../../../shared/protocol-conversations.js";
+import type { SessionRow } from "../../../../../shared/session.js";
 import { writeCachedProjects } from "../project-removal";
 import { normalizeSessionPathKey } from "../session-cache";
 import type { Action, ChatState } from "../types";
 
 export function reduceSessions(state: ChatState, action: Action): ChatState | undefined {
 	switch (action.type) {
-		// 会话行（一条会话一行）：按项目归一化键存（行 + 分页下界），侧栏唯一行数据源；
-		// 行帧同时带跨端运行列表（`elsewhere`）与活动对话 id（旧 `conversations` 帧已退场）。
+		case "view_changed": {
+			if (action.activeKey) {
+				return { ...state, activeSessionKey: action.activeKey };
+			}
+			// 共享视图没有 activeKey 时保留共享身份；其余情况清空旧 activeSessionKey。
+			if (!action.shared && !state.state?.sharedConversation) {
+				return { ...state, activeSessionKey: undefined };
+			}
+			return state;
+		}
+		// 会话行（一条会话一行）：按项目归一化键存（行 + 分页下界），侧栏唯一行数据源。
+		// 当前活动对话只认快照的 `sessionKey`，跨端运行信息就在各行的 `activity.elsewhere` 里。
 		case "session_rows": {
 			const projectKey = normalizeSessionPathKey(action.project) || action.project;
-			// 缓存切换的乐观 activeId 先站稳：切走瞬间迟到的旧行帧不能把当前对话拽回旧值，
-			// 直到服务端快照（stateFromCache=false）或目标会话的行帧确认。
-			const optimistic =
-				state.stateFromCache && state.state && state.activeConversationId === state.state.conversationId
-					? state.activeConversationId
-					: undefined;
-			// 共享视图下侧栏行帧里的 activeId 是本地未切换席位的句柄，不能把高亮从共享会话拉回本地空白草稿。
-			const sharedActive = Boolean(state.state?.sharedConversation);
-			const nextActive =
-				action.activeId === undefined || sharedActive
-					? state.activeConversationId
-					: optimistic && action.activeId !== optimistic
-						? state.activeConversationId
-						: action.activeId;
 			return {
 				...state,
 				sessionRows: {
 					...state.sessionRows,
-					[projectKey]: { rows: action.rows, ...(action.hasMore ? { hasMore: true } : {}) },
+					[projectKey]: {
+						rows: action.rows,
+						...(action.hasMore ? { hasMore: true } : {}),
+						...(action.requestId ? { requestId: action.requestId } : {}),
+					},
 				},
-				...(action.elsewhere !== undefined ? { elsewhere: action.elsewhere } : {}),
-				...(action.activeId !== undefined ? { activeConversationId: nextActive } : {}),
+				elsewhere: elsewhereFromRows(action.rows),
 			};
 		}
 		case "optimistic_delete_session": {
@@ -74,4 +75,33 @@ export function reduceSessions(state: ChatState, action: Action): ChatState | un
 		default:
 			return undefined;
 	}
+}
+
+/** 行里的跨端运行事实（`activity.elsewhere`）→ 旧 `elsewhere` 列表形态，供侧栏/菜单继续复用。 */
+function elsewhereFromRows(rows: readonly SessionRow[]): ElsewhereRunning[] {
+	const out: ElsewhereRunning[] = [];
+	for (const row of rows) {
+		const activity = row.activity ?? {};
+		const owner = activity.elsewhere;
+		if (!owner) continue;
+		out.push({
+			engine: row.key.engine,
+			...(row.badges?.channel ? { channel: row.badges.channel } : {}),
+			title: row.displayName || row.title || "",
+			cwd: row.project ?? "",
+			isStreaming: Boolean(activity.streaming),
+			...(row.address ? { sessionFile: row.address } : {}),
+			owner,
+			convId: row.key.id,
+			sessionId: row.key.id,
+			...(activity.question !== undefined
+				? { hasQuestion: true, ...(activity.question ? { questionTitle: activity.question } : {}) }
+				: {}),
+			...(activity.elsewhereOffline ? { ownerOffline: true } : {}),
+			...((row.lineage?.depth ?? 0) > 0 ? { isSubagent: true } : {}),
+			...(row.lineage?.parent?.id ? { parentId: row.lineage.parent.id } : {}),
+			...(row.lineage?.parent ? { parentSessionKey: row.lineage.parent } : {}),
+		});
+	}
+	return out;
 }

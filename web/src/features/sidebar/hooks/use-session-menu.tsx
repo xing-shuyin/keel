@@ -44,7 +44,9 @@ export function useSessionMenu({
 			| { type: "dismiss_conversation"; id: string; withFinishedSubagents?: boolean; force?: boolean; owner?: string }
 			| { type: "persist_conversation"; id: string }
 			| { type: "pin_session"; path: string; pinned: boolean }
-			| { type: "pin_conversation"; id: string; pinned: boolean },
+			| { type: "pin_conversation"; id: string; pinned: boolean }
+			| import("../../../../../shared/session.js").SessionCommand
+			| import("../../../../../shared/session.js").OpenSessionCommand,
 	) => boolean;
 	setConfirmDel: Dispatch<SetStateAction<string | null>>;
 	setRenameDraft: Dispatch<SetStateAction<string>>;
@@ -210,7 +212,15 @@ export function useSessionMenu({
 			const takeId = scopeId ?? (target.kind === "elsewhere" ? target.id || undefined : undefined);
 			if (entry.id === "host:conv-takeover") {
 				if (target.kind === "elsewhere" && takeId && target.owner) {
-					panelSend({ type: "take_over_conversation", owner: target.owner, id: takeId });
+					const hit = conversations.find((c) => rowId(c) === takeId);
+					const key = hit?.key ?? { engine: "pi", id: takeId };
+					panelSend({
+						type: "open_session_command",
+						key,
+						mode: "takeover",
+						requestId: `tko-${Date.now().toString(36)}`,
+						hint: { owner: target.owner, conversationId: takeId },
+					});
 				}
 				return;
 			}
@@ -238,7 +248,11 @@ export function useSessionMenu({
 				return;
 			}
 			if (entry.id === "host:conv-persist") {
-				if (scopeId) panelSend({ type: "persist_conversation", id: scopeId });
+				if (scopeId) {
+					const conv = conversations.find((c) => rowId(c) === scopeId);
+					if (conv?.key) panelSend({ type: "session_command", key: conv.key, op: "persist" });
+					else panelSend({ type: "persist_conversation", id: scopeId });
+				}
 				return;
 			}
 			if (entry.id === "host:conv-pin") {
@@ -262,11 +276,14 @@ export function useSessionMenu({
 				} else if (scopeId) {
 					const conv = conversations.find((c) => rowId(c) === scopeId);
 					if (window.confirm(t("detachSubagentConfirm"))) {
-						panelSend({
-							type: "detach_subagent",
-							id: scopeId,
-							...(conv?.key.engine ? { engine: conv.key.engine } : {}),
-						});
+						if (conv?.key) panelSend({ type: "session_command", key: conv.key, op: "detach" });
+						else {
+							panelSend({
+								type: "detach_subagent",
+								id: scopeId,
+								...(conv?.key.engine ? { engine: conv.key.engine } : {}),
+							});
+						}
 					}
 				}
 				return;

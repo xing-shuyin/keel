@@ -18,7 +18,6 @@ import { promises as fsPromises } from "node:fs";
 import { join, resolve as resolvePath } from "node:path";
 import type {
 	ConversationSummary,
-	ElsewhereRunning,
 	EngineId,
 	ProjectSummary,
 	SessionRow,
@@ -360,7 +359,7 @@ export class SessionDirectory {
 
 	/**
 	 * 记一帧某引擎的 `session_rows`（运行态只放内存，不落盘）：旧 `sessions` / `conversations` 帧退场后，
-	 * broker 用它喂运行态账；行 id / `handleId` / 转录地址都能被 `findRunningConversation` 命中。
+	 * broker 用它喂运行态账；会话行 id / 转录地址都能被 `findRunningConversation` 命中。
 	 */
 	noteSessionRows(engine: EngineId, rows: readonly SessionRow[]): void {
 		let map = this.runningRowsByEngine.get(engine);
@@ -380,9 +379,6 @@ export class SessionDirectory {
 				...(row.address ? { sessionFile: row.address } : {}),
 			};
 			map.set(row.key.id, conv);
-			if (row.handleId && row.handleId !== row.key.id) {
-				map.set(row.handleId, { ...conv, id: row.handleId });
-			}
 		}
 	}
 
@@ -484,8 +480,6 @@ export class SessionFrameView {
 	/** 会话行（`session_rows`，新行帧）：按项目归一化键 → 每引擎最近一帧，跨引擎合并后再下发。 */
 	private readonly sessionRowsByProject = new Map<string, Map<EngineId, StoredSessionRows>>();
 	/** 行帧同时带的跨端运行列表 / 活动对话 id：同样按引擎记最近一帧。 */
-	private readonly sessionElsewhereByEngine = new Map<EngineId, readonly ElsewhereRunning[]>();
-	private readonly sessionActiveIdByEngine = new Map<EngineId, string>();
 
 	constructor(allEngines: readonly EngineId[]) {
 		this.allEngines = allEngines;
@@ -554,13 +548,7 @@ export class SessionFrameView {
 	}
 
 	/** 记某引擎某项目最近一帧 `session_rows`（一条会话一行；key 自带 engine，跨引擎不会撞）。 */
-	recordSessionRows(
-		engine: EngineId,
-		project: string,
-		rows: SessionRow[],
-		hasMore?: boolean,
-		extras?: { elsewhere?: readonly ElsewhereRunning[]; activeId?: string },
-	): void {
+	recordSessionRows(engine: EngineId, project: string, rows: SessionRow[], hasMore?: boolean): void {
 		const projectKey = normalizePathKey(project);
 		if (!projectKey) return;
 		let byEngine = this.sessionRowsByProject.get(projectKey);
@@ -569,20 +557,13 @@ export class SessionFrameView {
 			this.sessionRowsByProject.set(projectKey, byEngine);
 		}
 		byEngine.set(engine, { engine, project, rows, ...(hasMore ? { hasMore: true } : {}) });
-		if (extras?.elsewhere !== undefined) this.sessionElsewhereByEngine.set(engine, extras.elsewhere);
-		if (extras?.activeId !== undefined) this.sessionActiveIdByEngine.set(engine, extras.activeId);
 	}
 
 	/**
-	 * 合并指定项目下所有引擎的会话行（置顶优先，其次用户创作时间降序；`hasMore` 取或），
-	 * 并附上跨引擎 `elsewhere`（按引擎打标）与当前活动对话 id（CLI 覆盖期归 pi）。
+	 * 合并指定项目下所有引擎的会话行（置顶优先，其次用户创作时间降序；`hasMore` 取或）。
+	 * 当前活动对话由快照的 `sessionKey` 表达、跨端运行信息已并入各行 `activity`，行帧里不再重复旁路字段。
 	 */
-	mergedSessionRows(
-		project: string,
-		overlay?: { activeEngine: EngineId; cliOverlay: boolean },
-	):
-		| { project: string; rows: SessionRow[]; hasMore?: boolean; elsewhere: ElsewhereRunning[]; activeId: string }
-		| undefined {
+	mergedSessionRows(project: string): { project: string; rows: SessionRow[]; hasMore?: boolean } | undefined {
 		const byEngine = this.sessionRowsByProject.get(normalizePathKey(project));
 		if (!byEngine) return undefined;
 		const byId = new Map<string, SessionRow>();
@@ -601,7 +582,6 @@ export class SessionFrameView {
 		const requestedKey = normalizePathKey(project);
 		for (const r of merged) {
 			present.add(r.key.id.trim().toLowerCase());
-			if (r.handleId) present.add(r.handleId.trim().toLowerCase());
 		}
 		const kept = merged.filter((r) => {
 			const pid = r.lineage?.parent?.id;
@@ -619,10 +599,7 @@ export class SessionFrameView {
 		}
 		const rows = kept
 			.map((r) => {
-				const extra = Math.max(
-					childCounts.get(r.key.id.trim().toLowerCase()) ?? 0,
-					...(r.handleId ? [childCounts.get(r.handleId.trim().toLowerCase()) ?? 0] : []),
-				);
+				const extra = childCounts.get(r.key.id.trim().toLowerCase()) ?? 0;
 				const have = r.lineage?.childCount ?? 0;
 				if (extra <= have) return r;
 				return { ...r, lineage: { ...(r.lineage ?? { depth: 0, childCount: 0 }), childCount: extra } };
@@ -634,18 +611,7 @@ export class SessionFrameView {
 				if (ta !== tb) return tb - ta;
 				return sessionKeyId(a.key).localeCompare(sessionKeyId(b.key));
 			});
-		const elsewhere: ElsewhereRunning[] = [];
-		for (const engine of this.allEngines) {
-			const list = this.sessionElsewhereByEngine.get(engine);
-			if (!list) continue;
-			for (const item of list) elsewhere.push({ ...item, engine });
-		}
-		const activeId = overlay
-			? overlay.cliOverlay
-				? (this.sessionActiveIdByEngine.get("pi") ?? "")
-				: (this.sessionActiveIdByEngine.get(overlay.activeEngine) ?? "")
-			: "";
-		return { project: resolvedProject, rows, ...(hasMore ? { hasMore: true } : {}), elsewhere, activeId };
+		return { project: resolvedProject, rows, ...(hasMore ? { hasMore: true } : {}) };
 	}
 
 	/** 删掉一条会话：行帧缓存里同步摘掉（按转录地址或会话 id 命中），返回受影响的项目键。 */
@@ -678,8 +644,6 @@ export class SessionFrameView {
 	clear(): void {
 		this.projectsByEngine.clear();
 		this.sessionRowsByProject.clear();
-		this.sessionElsewhereByEngine.clear();
-		this.sessionActiveIdByEngine.clear();
 	}
 }
 

@@ -1,3 +1,4 @@
+import type { SessionKey, ViewChangedFrame } from "../../../../shared/session";
 import type { MessageKey } from "../../i18n/catalog";
 import type { MessageDeltaMsg } from "../../message-delta";
 import type { OptimisticQueueTracker } from "../../optimistic-queue";
@@ -180,6 +181,10 @@ export interface ChatState {
 	notices: Notice[];
 	serverVersion?: string;
 	engine?: string;
+	/** 当前视图的稳定行身份（来自快照 `state.sessionKey` 或 `view_changed.activeKey`）。 */
+	activeSessionKey?: SessionKey;
+	/** 在途 open_session 请求（可选，供 pending 判定 / UI 消费）。 */
+	sessionViewRequest?: { requestId: string; key: SessionKey } | null;
 	engines?: EngineStatus[];
 	appVersion?: string;
 	managed?: boolean;
@@ -441,9 +446,9 @@ export type Action =
 			project: string;
 			rows: SessionRow[];
 			hasMore?: boolean;
-			elsewhere?: ElsewhereRunning[];
-			activeId?: string;
+			requestId?: string;
 	  }
+	| ViewChangedFrame
 	| { type: "projects"; projects: ProjectSummary[] }
 	| { type: "files"; files: FileListing }
 	| { type: "file_changed"; path: string }

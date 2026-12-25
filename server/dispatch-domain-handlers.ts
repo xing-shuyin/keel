@@ -776,14 +776,19 @@ export function handleSessionLifecycleMessage(
 				}),
 			);
 			return true;
-		case "list_sessions":
+		case "list_sessions": {
 			if (typeof msg.limit === "number") cs.setSessionListLimit?.(msg.path ?? cs.cwd, msg.limit);
+			if (msg.requestId) {
+				const runtimeMap = (cs as unknown as { sessionListRequestIds?: Map<string, string> }).sessionListRequestIds;
+				runtimeMap?.set(normalizePathKey(msg.path ?? cs.cwd), msg.requestId);
+			}
 			if (msg.path && normalizePathKey(msg.path) !== normalizePathKey(cs.cwd)) {
 				void cs.pushSessionsForCwd?.(msg.path);
 			} else {
 				void cs.refreshSessions();
 			}
 			return true;
+		}
 		case "list_projects":
 			void cs.pushProjects();
 			return true;

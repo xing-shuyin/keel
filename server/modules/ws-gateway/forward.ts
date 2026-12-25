@@ -1,3 +1,4 @@
+import { createConversationBridge } from "../../core/runtime/conversation-manager/execute.js";
 /**
  * 客户端消息转发：本地命令之外的消息交给当前会话 / 共享会话 / 跨引擎路由。
  *
@@ -163,7 +164,85 @@ export function createForwarder(
 			)
 				return;
 
+			let conversationBridge: ReturnType<typeof createConversationBridge> | undefined;
+			const bridge = () =>
+				(conversationBridge ??= createConversationBridge({
+					engineId: targetService && targetService !== service ? "universal" : "pi",
+					clientId: cid,
+					cs,
+					service: effectiveService,
+					send: (frame) => send(frame),
+					sessionDirectory: (
+						effectiveService as unknown as { sessionDirectory?: import("../../session-directory.js").SessionDirectory }
+					).sessionDirectory,
+					listExternalRunning: () => {
+						const fn = (
+							effectiveService as unknown as {
+								listExternalRunning?: (cid?: string) => { convId: string; sessionId?: string; owner: string }[];
+							}
+						).listExternalRunning;
+						return fn ? fn.call(effectiveService, cid) : [];
+					},
+					findSessionFileById: (sid) => {
+						const fn = (cs as unknown as { findSessionFileById?: (id: string) => string | undefined })
+							.findSessionFileById;
+						return fn ? fn.call(cs, sid) : undefined;
+					},
+					findLocalSession: (key) => {
+						const surface = (
+							cs as unknown as {
+								surface?: () => {
+									conversations: () => {
+										facts: () => { id: string; sessionId?: string; sessionFile?: string; cwd?: string }[];
+									};
+								};
+							}
+						).surface;
+						const facts = surface ? surface().conversations().facts() : [];
+						const hit = facts.find((f) => f.sessionId === key.id || f.id === key.id || f.sessionFile === key.id);
+						return hit
+							? { convId: hit.id, ...(hit.sessionFile ? { sessionFile: hit.sessionFile } : {}), cwd: hit.cwd }
+							: undefined;
+					},
+				}));
 			switch (msg.type) {
+				case "open_session_command": {
+					void bridge()
+						.open(msg)
+						.then((result) => {
+							send(result);
+						})
+						.catch((err) => {
+							send({
+								type: "session_command_result",
+								requestId: msg.requestId,
+								ok: false,
+								key: msg.key,
+								code: "error",
+								error: err instanceof Error ? err.message : String(err),
+							});
+						});
+					return;
+				}
+				case "session_command": {
+					void bridge()
+						.manage(msg)
+						.then((result) => {
+							if (result) send(result);
+						})
+						.catch((err) => {
+							if (!msg.requestId) return;
+							send({
+								type: "session_command_result",
+								requestId: msg.requestId,
+								ok: false,
+								key: msg.key,
+								code: "error",
+								error: err instanceof Error ? err.message : String(err),
+							});
+						});
+					return;
+				}
 				case "prompt": {
 					if (
 						msg.targetConversationId !== undefined &&

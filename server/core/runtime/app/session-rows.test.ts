@@ -96,8 +96,8 @@ describe("pi 影子会话行（P0/P1a）", () => {
 		expect(frame.rows[0].key.id).toBe(UUID_A);
 		expect(frame.rows[0].resident).toBe(true);
 		expect(frame.rows[0].persisted).toBe(true);
-		// 驻留句柄：盘上那一行也带上对话 id（旧客户端命令 / 激活态还认它）
-		expect(frame.rows[0].handleId).toBe("c-1");
+		// 行身份只有 key（句柄旁路已删）：盘上那一行就是会话 id 那一行。
+		expect(frame.rows[0].key.id).toBe(UUID_A);
 	});
 
 	it("内存里有、盘上还没有（空白草稿 / 一次性子代理）→ 草稿行 persisted=false", () => {
@@ -113,7 +113,6 @@ describe("pi 影子会话行（P0/P1a）", () => {
 		expect(frame.rows[0].key.id).toBe("c-9");
 		expect(frame.rows[0].persisted).toBe(false);
 		expect(frame.rows[0].resident).toBe(true);
-		expect(frame.rows[0].handleId).toBe("c-9");
 	});
 
 	it("父子边：条目的 subagentParentSessionId 与内存 fact.parentId（对话 id）都落到会话 id 上", () => {
@@ -263,5 +262,28 @@ describe("pi 影子会话行（P0/P1a）", () => {
 		expect(piSessionIdOfFact(fact("c-1", { sessionId: UUID_A }))).toBe(UUID_A);
 		expect(piSessionIdOfFact(fact("c-2", { sessionFile: `/x/2026-12-20_${UUID_B}.jsonl` }))).toBe(UUID_B);
 		expect(piSessionIdOfFact(fact("c-3"))).toBe("c-3");
+	});
+});
+
+describe("pi 草稿行 key 稳定性", () => {
+	it("未落盘草稿优先用 fact.sessionId 作 key.id（不退化成 c-N），有 sessionFile 无 sessionId 取文件 uuid，全无才退回 fact.id", () => {
+		const draftId = "bbbbbbbb-2222-4222-8222-222222222222";
+		expect(piSessionIdOfFact(fact("c-10", { sessionId: draftId, sessionFile: "" }))).toBe(draftId);
+
+		const { transport, sent } = transportOf();
+		emitPiShadowSessionRows({
+			transport,
+			cwd: PROJECT,
+			entries: [],
+			facts: [
+				fact("c-10", { sessionId: draftId, sessionFile: "", title: "草稿", messageCount: 0 }),
+				fact("c-11", { title: "无 uuid 草稿", messageCount: 0 }),
+			],
+		});
+		const rows = rowsOf(sent).rows;
+		const byTitle = (t: string) => rows.find((r) => r.title === t);
+		expect(byTitle("草稿")?.key.id).toBe(draftId);
+		// 既无 sessionId 也无 sessionFile 时退回 fact.id 并在此钉住。
+		expect(byTitle("无 uuid 草稿")?.key.id).toBe("c-11");
 	});
 });

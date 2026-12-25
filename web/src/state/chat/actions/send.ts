@@ -97,7 +97,8 @@ export function sendClientMessage(deps: SendMessageDeps, msg: ClientMessage, con
 			msg.type === "open_shared_conversation" ||
 			msg.type === "take_over_conversation") &&
 			msg.id) ||
-		msg.type === "open_scheduled_conversation"
+		msg.type === "open_scheduled_conversation" ||
+		msg.type === "open_session_command"
 	) {
 		notifySessionSwitch();
 	}
@@ -121,6 +122,29 @@ export function sendClientMessage(deps: SendMessageDeps, msg: ClientMessage, con
 			}
 		}
 		dispatch({ type: "optimistic_delete_project_sessions", cwd: msg.path });
+	}
+	if (msg.type === "session_command" && (msg.op === "close" || msg.op === "delete")) {
+		if (msg.key.engine === "pi" || msg.key.id) {
+			// 乐观移除行：仅对有 address 的匹配行立刻摘除；未命中时等服务端 session_rows 权威帧。
+			dispatch({ type: "optimistic_delete_session", path: msg.key.id });
+		}
+	}
+	if (msg.type === "open_session_command") {
+		const inFlight = ops.active;
+		const alreadyHeading =
+			inFlight?.kind === "open_session" &&
+			"requestId" in inFlight &&
+			(inFlight as { targetKey?: unknown }).targetKey !== undefined &&
+			JSON.stringify((inFlight as { targetKey?: unknown }).targetKey) === JSON.stringify(msg.key);
+		if (!alreadyHeading) {
+			ops.start({
+				kind: "open_session",
+				target: msg.key.id,
+				requestId: msg.requestId,
+				targetKey: msg.key,
+				baseline: baselineOf(curState),
+			});
+		}
 	}
 	if (msg.type === "remove_project" || msg.type === "destroy_sandbox") {
 		if ("path" in msg && typeof msg.path === "string" && msg.path) {

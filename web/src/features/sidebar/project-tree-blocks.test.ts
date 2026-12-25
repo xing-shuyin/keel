@@ -119,24 +119,22 @@ describe("buildProjectBlocks（一条会话一行）", () => {
 		expect(views[0]?.orderedBlocks.map((b) => b.target.key.id)).toEqual(["h1", "h2", "h3", "h4", "h5"]);
 	});
 
-	it("行帧 → split → 项目树全链路：驻留父行（key.id=UUID, handleId=c-1）下的一次性子代理可见且挂在父块内", () => {
+	it("行帧 → split → 项目树全链路：驻留父行（key.id=UUID）下的一次性子代理可见且挂在父块内", () => {
 		const P = "/proj/alpha";
 		const PU = "aaaaaaaa-1111-4111-8111-111111111111";
 		const parent = row(PU, {
-			handleId: "c-1",
 			resident: true,
 			address: `/s/${PU}.jsonl`,
 			lineage: { depth: 0, childCount: 1 },
 		});
 		const child = row("bbbbbbbb-2222-4222-8222-222222222222", {
-			handleId: "sa-1",
 			resident: true,
 			persisted: false,
 			activity: { streaming: true },
 			lineage: { parent: sessionKeyOf("pi", PU), depth: 1, childCount: 0 },
 		});
 		const frame = { project: P, rows: [parent, child] } as any;
-		const split = splitSessionRows({ [P]: frame }, (p) => p, "c-1");
+		const split = splitSessionRows({ [P]: frame }, (p) => p, PU);
 		const model = buildProjectTreeModel({
 			effectiveProjects: [{ path: P, name: "alpha" } as any],
 			currentCwd: P,
@@ -145,7 +143,7 @@ describe("buildProjectBlocks（一条会话一行）", () => {
 			projectSessions: { [P]: split.idle[P] ?? [] },
 			sessions: [],
 			loadingProjects: new Set(),
-			activeConversationId: "c-1",
+			activeConversationId: PU,
 			collapsedSubagents: new Set(),
 			checkUnread: () => false,
 			projectVisibleCounts: {},

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { normalizePathKey } from "../client-state.js";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -33,7 +34,7 @@ function conv(id: string, overrides: Partial<UniversalConversation> = {}): Unive
 
 /** 把会话直接写进某个 cwd 桶（绕过 saveConversation，用来模拟外部改动）。 */
 function bucketDirOf(dir: string, cwd: string, engine = "claude"): string {
-	const hash = createHash("sha256").update(cwd).digest("hex").slice(0, 16);
+	const hash = createHash("sha256").update(normalizePathKey(cwd)).digest("hex").slice(0, 16);
 	return join(dir, "universal-sessions", engine, hash);
 }
 
@@ -147,7 +148,7 @@ describe("UniversalSessionStore 读盘单入口（mtime 缓存）", () => {
 		const dir = makeTempDir();
 		const store = new UniversalSessionStore(dir, "claude");
 		// 老布局：<dataDir>/universal-sessions/<hash>/<id>.json（没有 engine 子目录）。
-		const hash = createHash("sha256").update("/repo/app").digest("hex").slice(0, 16);
+		const hash = createHash("sha256").update(normalizePathKey("/repo/app")).digest("hex").slice(0, 16);
 		const legacyDir = join(dir, "universal-sessions", hash);
 		mkdirSync(legacyDir, { recursive: true });
 		writeFileSync(join(legacyDir, "uconv-legacy.json"), JSON.stringify(conv("uconv-legacy", { engine: undefined })));

@@ -25,6 +25,8 @@ export interface NavOutcomeRecord {
 	kind: NavKind;
 	outcome: NavOutcome;
 	at: number;
+	/** `session_command_result { ok:false }` 等失败回执携带的错误文案（若有）。 */
+	error?: string;
 }
 
 export interface NavigationOpsDeps {
@@ -35,7 +37,14 @@ export interface NavigationOpsDeps {
 /** 服务端的 done 帧留 180ms 给「已完成」可见；与历史实现的收尾节奏一致。 */
 const DONE_GRACE_MS = 180;
 
-type Flight = { spec: NavSpec; scope: Scope };
+type Flight = {
+	spec: NavSpec;
+	scope: Scope;
+	/** `open_session`：已收到本 op 的 `ok:true` 回执。 */
+	resultOk?: boolean;
+	/** `open_session`：已收到匹配 `targetKey` 的目标快照。 */
+	landedSeen?: boolean;
+};
 
 export class NavigationOps {
 	/** 服务级 scope：连接生命周期挂在它上面（断连 → 在飞 op 全部 aborted）。 */
@@ -65,7 +74,14 @@ export class NavigationOps {
 		return this.last;
 	}
 
-	start(input: { kind: NavKind; target?: string; baseline: NavSpec["baseline"]; retry?: () => void }): void {
+	start(input: {
+		kind: NavKind;
+		target?: string;
+		baseline: NavSpec["baseline"];
+		retry?: () => void;
+		requestId?: string;
+		targetKey?: NavSpec["targetKey"];
+	}): void {
 		if (this.scope.disposed) return;
 		// 新 op 顶掉旧 op：旧的按 `superseded` 收尾（观感与历史一致：旧进度条当场消失）。
 		if (this.op) this.settle(this.op, "superseded");
@@ -74,6 +90,8 @@ export class NavigationOps {
 			target: input.target ?? "",
 			baseline: { ...input.baseline },
 			...(input.retry ? { retry: input.retry } : {}),
+			...(input.requestId ? { requestId: input.requestId } : {}),
+			...(input.targetKey ? { targetKey: input.targetKey } : {}),
 		};
 		const entry = NAV_CATALOG[spec.kind];
 		const scope = this.scope.derive(`op:${spec.kind}`);
@@ -82,14 +100,14 @@ export class NavigationOps {
 		this.op = flight;
 		this.dispatch({
 			type: "transition_start",
-			kind: spec.kind,
-			target: spec.target,
+			kind: spec.kind === "open_session" ? "session" : spec.kind,
+			target: spec.target || (spec.kind === "open_session" ? (spec.targetKey?.id ?? "") : spec.target),
 			progress: entry.start.progress,
 			textKey: entry.start.textKey,
 			...(spec.kind === "cwd" && spec.target ? { textVars: { path: spec.target } } : {}),
 		});
 		// 判据链（顺序 = 优先级，只有这一处）：落地 > 服务端终态 > 失败 notice。
-		this.installJudges(scope, spec);
+		this.installJudges(flight);
 		// 有在飞 op 才跑动画：160ms 一拍，随 op scope 一起清（这段以前在 useChat 的 effect 里）。
 		scope.setInterval(() => {
 			if (this.generation === generation) this.dispatch({ type: "transition_tick" });
@@ -131,7 +149,8 @@ export class NavigationOps {
 			return;
 		}
 		this.op = null;
-		this.last = { kind: op.spec.kind, outcome, at: this.now() };
+		const error = outcome === "failed" && frame && frame.type === "session_command_result" ? frame.error : undefined;
+		this.last = { kind: op.spec.kind, outcome, at: this.now(), ...(error ? { error } : {}) };
 		const doneFrame = frame && frame.type === "transition_progress" && terminalPhaseOf(frame) === "done" ? frame : null;
 		if (doneFrame) {
 			// 服务端的 done 帧先落到表现层（看得到 100%），再按历史节奏延迟消失。
@@ -146,11 +165,26 @@ export class NavigationOps {
 		op.scope.dispose(outcome);
 	}
 
-	private installJudges(scope: Scope, spec: NavSpec): void {
+	private installJudges(flight: Flight): void {
+		const { scope, spec } = flight;
 		const entry = NAV_CATALOG[spec.kind];
 		scope.on("frame", (frame) => {
 			const msg = frame as ServerMessage;
-			if (entry.landed(spec, msg)) return "done" satisfies NavOutcome;
+			if (spec.kind === "open_session") {
+				// open_session 必须「命令回执 ok」与「目标快照到位」双双满足才 done：
+				// 先收到快照时只记 landedSeen；先收到 ok:true 时记 resultOk 继续等目标快照。
+				if (msg.type === "session_command_result" && msg.requestId === spec.requestId) {
+					if (!msg.ok) return "failed" satisfies NavOutcome;
+					flight.resultOk = true;
+					return flight.landedSeen ? ("done" satisfies NavOutcome) : null;
+				}
+				if (msg.type === "snapshot" && entry.landed(spec, msg)) {
+					flight.landedSeen = true;
+					return flight.resultOk ? ("done" satisfies NavOutcome) : null;
+				}
+			} else if (entry.landed(spec, msg)) {
+				return "done" satisfies NavOutcome;
+			}
 			const terminal = entry.mine(spec, msg) ? terminalPhaseOf(msg) : null;
 			if (terminal === "done") return "done" satisfies NavOutcome;
 			if (terminal === "error") return "failed" satisfies NavOutcome;

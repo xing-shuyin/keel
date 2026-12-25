@@ -45,7 +45,12 @@ export function buildClientFrames(opts: {
 			return pending === fact.completionPending ? fact : { ...fact, completionPending: pending };
 		});
 	};
-	const emitSessionRows = (scan: { cwd: string; entries: readonly HistoryEntry[]; hasMore: boolean }): void => {
+	const emitSessionRows = (scan: {
+		cwd: string;
+		entries: readonly HistoryEntry[];
+		hasMore: boolean;
+		requestId?: string;
+	}): void => {
 		emitPiShadowSessionRows({
 			transport,
 			cwd: scan.cwd,
@@ -54,7 +59,7 @@ export function buildClientFrames(opts: {
 			isPinned,
 			...(scan.hasMore ? { hasMore: true } : {}),
 			elsewhere: runtime.options.elsewhere?.() ?? [],
-			activeId: runtime.activeConversationId() ?? "",
+			...(scan.requestId ? { requestId: scan.requestId } : {}),
 		});
 	};
 	const runScan = async (targetCwd: string, limit: number): Promise<void> => {
@@ -83,8 +88,16 @@ export function buildClientFrames(opts: {
 		if (!result.sent) return;
 		runtime.noteSessionFrameDelivered(targetCwd, generation);
 		// 会话行（设计稿 §5）：停发旧 `sessions` 帧后，这是历史列表与运行列表的唯一帧。
-		const scan = { cwd: targetCwd, entries: result.entries, hasMore: result.hasMore };
-		cachedScans.set(normalizePathKey(targetCwd), scan);
+		const reqKey = normalizePathKey(targetCwd);
+		const requestId = runtime.sessionListRequestIds?.get(reqKey);
+		if (requestId) runtime.sessionListRequestIds.delete(reqKey);
+		const scan = {
+			cwd: targetCwd,
+			entries: result.entries,
+			hasMore: result.hasMore,
+			...(requestId ? { requestId } : {}),
+		};
+		cachedScans.set(reqKey, scan);
 		emitSessionRows(scan);
 	};
 	const pushSessionsFor = async (targetCwd: string): Promise<void> => {

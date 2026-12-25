@@ -199,10 +199,7 @@ export class MultiEngineBroker {
 			return;
 		}
 		if (msg.type === "session_rows") {
-			this.frames.recordSessionRows(engine, msg.project, msg.rows, msg.hasMore, {
-				...(msg.elsewhere !== undefined ? { elsewhere: msg.elsewhere } : {}),
-				...(msg.activeId !== undefined ? { activeId: msg.activeId } : {}),
-			});
+			this.frames.recordSessionRows(engine, msg.project, msg.rows, msg.hasMore);
 			this.recordSessionRowsRouting(engine, msg.project, msg.rows);
 			this.options.sessionDirectory?.noteSessionRows(engine, msg.rows);
 			this.emitMergedSessionRows(msg.project);
@@ -245,10 +242,7 @@ export class MultiEngineBroker {
 
 	/** 把某项目的跨引擎会话行合并后发给客户端（历史列表的唯一出帧口）。 */
 	private emitMergedSessionRows(project: string): void {
-		const merged = this.frames.mergedSessionRows(project, {
-			activeEngine: this.activeEngine,
-			cliOverlay: this.cliOverlayActive,
-		});
+		const merged = this.frames.mergedSessionRows(project);
 		if (!merged) return;
 		this.options.send({ type: "session_rows", ...merged });
 	}
@@ -267,14 +261,14 @@ export class MultiEngineBroker {
 		this.options.send(msg);
 	}
 
-	/** 引擎切换 / CLI overlay 切换：按已知项目重发会话行帧（`activeId` 由 `mergedSessionRows` 的 overlay 算）。 */
+	/** 引擎切换 / CLI overlay 切换：按已知项目重发会话行帧。 */
 	private emitAllMergedSessionRows(): void {
 		for (const project of this.frames.projectKeys()) this.emitMergedSessionRows(project);
 	}
 
 	/**
 	 * `session_rows` 是 broker 引擎归属路由的新来源：
-	 * - `convEngineMap`：对话 id（`handleId ?? key.id`）与 `key.id` → 引擎；
+	 * - `convEngineMap`：`key.id` → 引擎；
 	 * - `sessionEngineMap`：转录地址归一化路径与 `key.id` → 引擎；
 	 * - `nativeCliConvIds` / `nativeCliSessionKeys`：带 `badges.nativeCliLive` / `nativeCli` 的行进入，
 	 *   同范围（引擎 + 项目）帧更新时剔除旧条目。
@@ -286,9 +280,7 @@ export class MultiEngineBroker {
 		for (const row of rows) {
 			const owner = row.key.engine || engine;
 			const rowId = row.key.id;
-			const convId = row.handleId ?? rowId;
 			this.convEngineMap.set(rowId, owner);
-			this.convEngineMap.set(convId, owner);
 			const addressKey = normalizePathKey(row.address);
 			if (addressKey) this.sessionEngineMap.set(addressKey, owner);
 			this.sessionEngineMap.set(rowId, owner);
@@ -296,7 +288,6 @@ export class MultiEngineBroker {
 			const cli = live || Boolean(row.badges?.nativeCli);
 			if (live) {
 				liveConvIds.add(rowId);
-				liveConvIds.add(convId);
 			}
 			if (cli) {
 				if (addressKey) cliSessionKeys.add(addressKey);
@@ -505,7 +496,10 @@ export class MultiEngineBroker {
 			targetService: this.attached.get(engine)?.service,
 			...(rewrittenMsg ? { rewrittenMsg } : {}),
 		});
-		const effectiveEngine: EngineId = this.cliOverlayActive ? "pi" : this.activeEngine;
+		let effectiveEngine: EngineId = this.cliOverlayActive ? "pi" : this.activeEngine;
+		if ((msg.type === "open_session_command" || msg.type === "session_command") && msg.key.engine !== "pi") {
+			effectiveEngine = msg.key.engine;
+		}
 		if (msg.type === "prompt") {
 			const cs = await this.ensureAttached(effectiveEngine);
 			const handoff = !this.cliOverlayActive ? this.pendingHandoffs.get(this.activeEngine) : undefined;

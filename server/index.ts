@@ -24,6 +24,7 @@ import { resolveDefaultDataDir } from "../shared/data-dir.js";
 import { sleep } from "./async-utils.js";
 import { createPendingCheckpointStore } from "./pending-checkpoint-store.js";
 import { SessionDirectory } from "./session-directory.js";
+import { runConversationMigration } from "./migration/startup.js";
 import "./patch-remote-catalog.js";
 import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { registerPromptTemplateRoutes } from "./prompt-templates.js";
@@ -990,6 +991,13 @@ if (process.env[RESTART_CHILD_ENV] === "1") {
 		await sleep(300);
 	}
 }
+
+// 升级后自动检测并全量升级旧对话（幂等 marker；失败只记日志，绝不让服务起不来）。
+await runConversationMigration({
+	dataDir: DATA_DIR,
+	agentDir: getAgentDir(),
+	logger: (msg) => console.log(msg),
+});
 
 httpServer.listen(PORT, HOST, () => {
 	const sdkNote = sdkOriginNote(sdkCopies(), VERSION);
