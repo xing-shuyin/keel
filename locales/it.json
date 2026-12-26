@@ -1129,6 +1129,8 @@
 		"compactingReasonOverflow": "Avviato automaticamente (overflow di contesto)",
 		"compactionFrom": "Compresso da {tokens} token",
 		"compactionKeptHint": "La cronologia precedente è raccolta in questo riepilogo; solo i messaggi recenti restano nel contesto",
+		"compactionPreviewTurns": "Compaction Preview Turns",
+		"compactionPreviewTurnsDesc": "Read-only preview of recent turns below compaction cards; 0 disables it without changing context",
 		"viewCompactedHistory": "View folded history",
 		"hideCompactedHistory": "Hide folded history",
 		"compactedHistoryLoading": "Extracting folded history messages…",

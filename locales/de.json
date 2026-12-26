@@ -1129,6 +1129,8 @@
 		"compactingReasonOverflow": "Automatisch ausgelöst (Kontextüberlauf)",
 		"compactionFrom": "Aus {tokens} Tokens komprimiert",
 		"compactionKeptHint": "Der frühere Verlauf ist in dieser Zusammenfassung enthalten; nur aktuelle Nachrichten bleiben im Kontext",
+		"compactionPreviewTurns": "Compaction Preview Turns",
+		"compactionPreviewTurnsDesc": "Read-only preview of recent turns below compaction cards; 0 disables it without changing context",
 		"viewCompactedHistory": "View folded history",
 		"hideCompactedHistory": "Hide folded history",
 		"compactedHistoryLoading": "Extracting folded history messages…",

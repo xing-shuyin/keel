@@ -1129,6 +1129,8 @@
 		"compactingReasonOverflow": "Запущено автоматически (переполнение контекста)",
 		"compactionFrom": "Сжато из {tokens} токенов",
 		"compactionKeptHint": "Предыдущая история свёрнута в эту сводку; в контексте остаются только последние сообщения",
+		"compactionPreviewTurns": "Compaction Preview Turns",
+		"compactionPreviewTurnsDesc": "Read-only preview of recent turns below compaction cards; 0 disables it without changing context",
 		"viewCompactedHistory": "Показать свёрнутую историю",
 		"hideCompactedHistory": "Скрыть свёрнутую историю",
 		"compactedHistoryLoading": "Извлечение сообщений свёрнутой истории…",

@@ -1129,6 +1129,8 @@
 		"compactingReasonOverflow": "上下文溢出，自動觸發",
 		"compactionFrom": "從 {tokens} tokens 壓縮",
 		"compactionKeptHint": "此前歷史已摺疊爲該摘要，上下文中僅保留最近消息",
+		"compactionPreviewTurns": "压缩后预览轮数",
+		"compactionPreviewTurnsDesc": "压缩卡片下额外只读显示最近若干轮；0 为關閉，不影响真实上下文",
 		"viewCompactedHistory": "展開查看被摺疊的歷史",
 		"hideCompactedHistory": "收起被摺疊的歷史",
 		"compactedHistoryLoading": "正在從會話中提取被摺疊的歷史消息…",

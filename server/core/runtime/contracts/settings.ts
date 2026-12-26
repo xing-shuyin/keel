@@ -36,6 +36,7 @@ export interface SettingsPatchInput {
 	toolsWrap?: boolean;
 	toolImagesEnabled?: boolean;
 	keepRecentMessages?: number;
+	compactionPreviewTurns?: number;
 	showForkedParentSessions?: boolean;
 	visionBridgeEnabled?: boolean;
 	visionBridgeModel?: string | null;

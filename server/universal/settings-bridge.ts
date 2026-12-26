@@ -100,6 +100,7 @@ export function pushUniversalSettings(host: SettingsBridgeHost): void {
 		toolsWrap: s?.toolsWrap ?? false,
 		toolImagesEnabled: s?.toolImagesEnabled ?? true,
 		keepRecentMessages: s?.keepRecentMessages ?? 0,
+		compactionPreviewTurns: s?.compactionPreviewTurns ?? 0,
 		showForkedParentSessions: isKeelNative ? (s?.showForkedParentSessions ?? true) : true,
 		retainFinishedConversations: isKeelNative ? Boolean(s?.retainFinishedConversations) : false,
 		bgTaskWakeMode: isKeelNative ? (s?.bgTaskWakeMode ?? "failures") : "failures",

@@ -1125,6 +1125,8 @@
 	"compactingReasonOverflow": "Auto-triggered by context overflow",
 	"compactionFrom": "Compacted from {tokens} tokens",
 	"compactionKeptHint": "Earlier history is folded into this summary; only recent messages stay in context",
+	"compactionPreviewTurns": "Compaction Preview Turns",
+	"compactionPreviewTurnsDesc": "Show recent turns below compaction cards; 0 disables it",
 	"viewCompactedHistory": "View folded history",
 	"hideCompactedHistory": "Hide folded history",
 	"compactedHistoryLoading": "Extracting folded history messages…",

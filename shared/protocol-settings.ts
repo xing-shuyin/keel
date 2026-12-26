@@ -299,6 +299,8 @@ export interface UiSettingsState {
 	toolsWrap: boolean;
 	toolImagesEnabled: boolean;
 	keepRecentMessages: number;
+	/** 压缩卡片下额外只读预览的轮数；0 关闭，不改变真实消息列表。 */
+	compactionPreviewTurns: number;
 	reversePagination?: boolean;
 	showForkedParentSessions: boolean;
 	retainFinishedConversations: boolean;

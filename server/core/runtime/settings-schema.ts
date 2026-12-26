@@ -18,6 +18,7 @@ import {
 	DEFAULT_BG_TASK_WAKE_MODE,
 	DEFAULT_CODEMODE_INLINE_BUDGET,
 	DEFAULT_CODEMODE_MODE,
+	DEFAULT_COMPACTION_PREVIEW_TURNS,
 	DEFAULT_KEEP_RECENT_MESSAGES,
 	DEFAULT_RETRY_MAX_ATTEMPTS,
 	DEFAULT_SKILLS_CATALOG_BUDGET,
@@ -119,6 +120,8 @@ export interface ClientSettings {
 	toolsWrap: boolean;
 	toolImagesEnabled: boolean;
 	keepRecentMessages: number;
+	/** 压缩卡片下额外只读预览的轮数；0 关闭，不改变真实消息列表。 */
+	compactionPreviewTurns: number;
 	reversePagination?: boolean;
 	showForkedParentSessions?: boolean;
 	retainFinishedConversations?: boolean;
@@ -339,6 +342,7 @@ export const DEFAULT_DARK_MINIMAL_SETTINGS: ClientSettings = Object.freeze({
 	toolsWrap: true,
 	toolImagesEnabled: true,
 	keepRecentMessages: DEFAULT_KEEP_RECENT_MESSAGES,
+	compactionPreviewTurns: DEFAULT_COMPACTION_PREVIEW_TURNS,
 	reversePagination: false,
 	showForkedParentSessions: true,
 	retainFinishedConversations: false,

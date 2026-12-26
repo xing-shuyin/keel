@@ -33,6 +33,20 @@ export function normalizeKeepRecentMessages(v: unknown): number {
 	return n;
 }
 
+export const DEFAULT_COMPACTION_PREVIEW_TURNS = 0;
+export const COMPACTION_PREVIEW_TURNS_MIN = 0;
+export const COMPACTION_PREVIEW_TURNS_MAX = 100;
+
+/** 压缩卡片下额外只读预览的轮数；0 保持官方行为，不参与真实上下文。 */
+export function normalizeCompactionPreviewTurns(v: unknown): number {
+	if (v === null || v === undefined || v === "") return DEFAULT_COMPACTION_PREVIEW_TURNS;
+	const n = Math.floor(Number(v));
+	if (!Number.isFinite(n)) return DEFAULT_COMPACTION_PREVIEW_TURNS;
+	if (n < COMPACTION_PREVIEW_TURNS_MIN) return COMPACTION_PREVIEW_TURNS_MIN;
+	if (n > COMPACTION_PREVIEW_TURNS_MAX) return COMPACTION_PREVIEW_TURNS_MAX;
+	return n;
+}
+
 export function normalizeToolWatchdogTimeoutMs(v: unknown): number {
 	if (v === null || v === undefined || v === "") return DEFAULT_TOOL_WATCHDOG_TIMEOUT_MS;
 	const n = Math.floor(Number(v));

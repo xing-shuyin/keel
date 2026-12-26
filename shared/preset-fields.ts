@@ -109,6 +109,7 @@ export const PRESET_FIELD_GROUPS = {
 		"toolsWrap",
 		"toolImagesEnabled",
 		"keepRecentMessages",
+		"compactionPreviewTurns",
 		"reversePagination",
 		"showForkedParentSessions",
 		"retainFinishedConversations",
@@ -571,6 +572,12 @@ export const PRESET_FIELD_META = {
 		labelEn: "Messages Kept In Full",
 		hintZh: "消息列表尾部保持完整渲染的消息条数；更早的折叠为摘要行",
 		hintEn: "Recent messages rendered in full; older ones collapse to summary rows",
+	},
+	compactionPreviewTurns: {
+		labelZh: "压缩后预览轮数",
+		labelEn: "Compaction Preview Turns",
+		hintZh: "压缩卡片下额外显示最近若干轮；0 关闭",
+		hintEn: "Show recent turns below compaction cards; 0 disables it",
 	},
 	reversePagination: {
 		labelZh: "向上分页加载",

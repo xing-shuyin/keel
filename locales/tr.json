@@ -1129,6 +1129,8 @@
 		"compactingReasonOverflow": "Bağlam taştı, otomatik tetiklendi",
 		"compactionFrom": "{tokens} tokenden sıkıştırıldı",
 		"compactionKeptHint": "Bu özetten önceki geçmiş buraya katlandı; bağlamda yalnızca son iletiler tutuluyor",
+		"compactionPreviewTurns": "Compaction Preview Turns",
+		"compactionPreviewTurnsDesc": "Read-only preview of recent turns below compaction cards; 0 disables it without changing context",
 		"viewCompactedHistory": "Katlanan geçmişi görüntüle",
 		"hideCompactedHistory": "Katlanan geçmişi gizle",
 		"compactedHistoryLoading": "Katlanan geçmiş iletileri oturumdan çıkarılıyor…",

@@ -1129,6 +1129,8 @@
 		"compactingReasonOverflow": "Déclenché automatiquement (débordement de contexte)",
 		"compactionFrom": "Compressé depuis {tokens} jetons",
 		"compactionKeptHint": "L'historique antérieur est replié dans ce résumé ; seuls les messages récents restent dans le contexte",
+		"compactionPreviewTurns": "Compaction Preview Turns",
+		"compactionPreviewTurnsDesc": "Read-only preview of recent turns below compaction cards; 0 disables it without changing context",
 		"viewCompactedHistory": "View folded history",
 		"hideCompactedHistory": "Hide folded history",
 		"compactedHistoryLoading": "Extracting folded history messages…",

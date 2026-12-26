@@ -289,6 +289,7 @@ const PRESET_FIELD_KINDS = {
 	toolsWrap: "bool",
 	toolImagesEnabled: "bool",
 	keepRecentMessages: "number",
+	compactionPreviewTurns: "number",
 	reversePagination: "bool",
 	showForkedParentSessions: "bool",
 	retainFinishedConversations: "bool",

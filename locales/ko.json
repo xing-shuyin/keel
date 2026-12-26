@@ -1129,6 +1129,8 @@
 		"compactingReasonOverflow": "컨텍스트 오버플로로 자동 시작됨",
 		"compactionFrom": "{tokens} 토큰에서 압축됨",
 		"compactionKeptHint": "이전 기록은 이 요약으로 접혀 있으며, 컨텍스트에는 최근 메시지만 남습니다",
+		"compactionPreviewTurns": "Compaction Preview Turns",
+		"compactionPreviewTurnsDesc": "Read-only preview of recent turns below compaction cards; 0 disables it without changing context",
 		"viewCompactedHistory": "View folded history",
 		"hideCompactedHistory": "Hide folded history",
 		"compactedHistoryLoading": "Extracting folded history messages…",

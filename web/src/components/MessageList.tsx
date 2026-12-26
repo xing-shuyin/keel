@@ -14,6 +14,12 @@ import type { CSSProperties } from "react";
 import { FiArrowDown, FiChevronRight } from "react-icons/fi";
 import type { PromptAttachment, ToolStatus, UiMessage, UiState } from "../types";
 import { Message } from "./Message";
+import { fetchCompactedHistory, useCompactedHistory } from "../compacted-history-state";
+import {
+	insertCompactionPreviewMessages,
+	normalizeCompactionPreviewTurns,
+	selectCompactionPreviewMessages,
+} from "../compaction-preview";
 
 import { collectQuestionAttachments } from "../question-attachments";
 import { questionNavLayout } from "../question-nav";
@@ -164,6 +170,7 @@ interface MessageListProps {
 	toolImages?: boolean;
 	reversePagination?: boolean;
 	keepRecent?: number;
+	compactionPreviewTurns?: number;
 	minimalNewChat?: boolean;
 	reasking?: boolean;
 	jumpTarget?: { path: string; role: string; timestamp: number } | null;
@@ -189,6 +196,7 @@ export const MessageList = memo(function MessageList({
 	toolsWrap,
 	toolImages,
 	keepRecent,
+	compactionPreviewTurns = 0,
 	reversePagination = false,
 	minimalNewChat = false,
 	reasking = false,
@@ -220,13 +228,43 @@ export const MessageList = memo(function MessageList({
 		() => (state.streamingMessage ? [...state.messages, state.streamingMessage] : state.messages),
 		[state.messages, state.streamingMessage],
 	);
+	// 显示投影层：只读补显压缩前最近 N 轮，不写入会话、不进入模型上下文。
+	// 真实消息列表与原生 compact 算法保持不变；0 轮时完全退回官方行为。
+	const previewTurns = normalizeCompactionPreviewTurns(compactionPreviewTurns);
+	const lastCompaction = useMemo(() => {
+		for (let i = messages.length - 1; i >= 0; i--) {
+			if (messages[i].role === "compactionSummary") return messages[i];
+		}
+		return null;
+	}, [messages]);
+	const compactedHistory = useCompactedHistory(lastCompaction?.id ?? "");
+	useEffect(() => {
+		if (
+			previewTurns > 0 &&
+			lastCompaction &&
+			lastCompaction.historyAvailable !== false &&
+			compactedHistory.status === "idle"
+		) {
+			fetchCompactedHistory(lastCompaction.id);
+		}
+	}, [previewTurns, lastCompaction, compactedHistory.status]);
+	const previewMessages = useMemo(() => {
+		if (!lastCompaction || previewTurns === 0 || compactedHistory.status !== "ready") return [];
+		const realMessageIds = new Set(messages.map((message) => message.id));
+		return selectCompactionPreviewMessages(compactedHistory.messages, previewTurns, realMessageIds);
+	}, [lastCompaction, previewTurns, compactedHistory, messages]);
+	const previewMessageIds = useMemo(() => new Set(previewMessages.map((message) => message.id)), [previewMessages]);
+	const questionNavMessages = useMemo(() => {
+		if (!lastCompaction || previewMessages.length === 0) return messages;
+		return insertCompactionPreviewMessages(messages, previewMessages, lastCompaction.id);
+	}, [messages, previewMessages, lastCompaction]);
 	const toolResults = useMemo(() => {
 		const m = new Map<string, UiMessage>();
-		for (const msg of state.messages) {
+		for (const msg of [...state.messages, ...previewMessages]) {
 			if (msg.role === "toolResult" && msg.toolCallId) m.set(msg.toolCallId, msg);
 		}
 		return m;
-	}, [state.messages]);
+	}, [state.messages, previewMessages]);
 	const questionAttachments = useMemo(() => collectQuestionAttachments(state.messages), [state.messages]);
 	const precedingQuestions = useMemo(() => {
 		const targets = new Map<string, string>();
@@ -306,12 +344,17 @@ export const MessageList = memo(function MessageList({
 		scrollRef,
 	});
 
+	const displayMessages = useMemo(() => {
+		if (!lastCompaction || previewMessages.length === 0) return visibleMessages;
+		return insertCompactionPreviewMessages(visibleMessages, previewMessages, lastCompaction.id);
+	}, [visibleMessages, previewMessages, lastCompaction]);
+
 	const clusteredItems = useMemo(() => {
-		const items = clusterMessages(visibleMessages, clusterOptions);
+		const items = clusterMessages(displayMessages, clusterOptions);
 		if (!quietActive) return items;
 		// 安静模式下流式工具过程同样折叠进单行摘要，仅保留已有正文输出或带交互草案卡的消息（hideProcessBlocks 隐藏其中过程胶囊）。
 		return foldQuietItems(items, { toolResults });
-	}, [visibleMessages, clusterOptions, quietActive, toolResults]);
+	}, [displayMessages, clusterOptions, quietActive, toolResults]);
 
 	// 冷开时服务端窗口可能整页都是 toolResult（前端聚类会跳过它们，见 issue #1070）。
 	// 此时自动继续向前补页，避免消息区一直没有可渲染内容；每页仍走既有节流。
@@ -335,7 +378,7 @@ export const MessageList = memo(function MessageList({
 		scrollRef,
 		convKey,
 		previewHandoff,
-		messages,
+		messages: displayMessages,
 		stateMessages: state.messages,
 		clusteredItems,
 		clusterOptions,
@@ -382,7 +425,7 @@ export const MessageList = memo(function MessageList({
 	}, []);
 
 	const { questions, qnIndex, activeIdx, jumpTo } = useQuestionNav({
-		messages: state.messages,
+		messages: questionNavMessages,
 		visibleCount,
 		setVisibleCount,
 		isPagingActive,
@@ -554,6 +597,7 @@ export const MessageList = memo(function MessageList({
 	} = useMemo(() => questionNavLayout(questions.length, railH, activeIdx), [questions.length, railH, activeIdx]);
 
 	const renderMessageCard = (m: UiMessage, isDenseCluster = false, allowProcess = false) => {
+		const isPreviewMessage = previewMessageIds.has(m.id);
 		const isStreamingThis =
 			(state.streamingMessage ? m.id === state.streamingMessage.id : state.isStreaming && m.id === lastId) &&
 			(m.role === "assistant" || !m.role);
@@ -565,7 +609,7 @@ export const MessageList = memo(function MessageList({
 				uiContextMessage={uiContextMessage}
 				uiContextToolCall={uiContextToolCall}
 				uiToolCardFooter={uiToolCardFooter}
-				onUiAction={readOnly ? undefined : onUiAction}
+				onUiAction={readOnly || isPreviewMessage ? undefined : onUiAction}
 				key={renderKey}
 				message={m}
 				toolResults={toolResults}
@@ -578,11 +622,11 @@ export const MessageList = memo(function MessageList({
 				toolImages={toolImages}
 				thinkingWrap={thinkingWrap}
 				isLast={m.id === lastId}
-				onEdit={readOnly ? undefined : onEdit}
-				readOnly={readOnly}
+				onEdit={readOnly || isPreviewMessage ? undefined : onEdit}
+				readOnly={readOnly || isPreviewMessage}
 				messageLabel={messageLabels?.get(m.id)}
 				onRollbackEdit={rollbackEdit}
-				canRollbackEdit={!readOnly && !!onEdit && precedingQuestions.has(m.id)}
+				canRollbackEdit={!readOnly && !isPreviewMessage && !!onEdit && precedingQuestions.has(m.id)}
 				questionAttachments={questionAttachments.get(m.id)}
 				editRequest={
 					editRequest && editRequest.session === state.sessionFile && editRequest.id === m.id ? editRequest : undefined
@@ -785,6 +829,7 @@ export const MessageList = memo(function MessageList({
 						(state.streamingMessage ? m.id === state.streamingMessage.id : state.isStreaming && m.id === lastId) &&
 						(m.role === "assistant" || !m.role);
 					const renderKey = `${stableKeyMap.get(m.id) ?? m.id}${item.range ? `#${item.range.start}` : ""}`;
+					const isPreviewMessage = previewMessageIds.has(m.id);
 					return (
 						<LazyMount
 							key={renderKey}
@@ -806,7 +851,7 @@ export const MessageList = memo(function MessageList({
 								uiContextMessage={uiContextMessage}
 								uiContextToolCall={uiContextToolCall}
 								uiToolCardFooter={uiToolCardFooter}
-								onUiAction={readOnly ? undefined : onUiAction}
+								onUiAction={readOnly || isPreviewMessage ? undefined : onUiAction}
 								key={renderKey}
 								message={m}
 								blockRange={item.range}
@@ -823,11 +868,11 @@ export const MessageList = memo(function MessageList({
 								toolImages={toolImages}
 								thinkingWrap={thinkingWrap}
 								isLast={m.id === lastId}
-								onEdit={readOnly ? undefined : onEdit}
-								readOnly={readOnly}
+								onEdit={readOnly || isPreviewMessage ? undefined : onEdit}
+								readOnly={readOnly || isPreviewMessage}
 								messageLabel={messageLabels?.get(m.id)}
 								onRollbackEdit={rollbackEdit}
-								canRollbackEdit={!readOnly && !!onEdit && precedingQuestions.has(m.id)}
+								canRollbackEdit={!readOnly && !isPreviewMessage && !!onEdit && precedingQuestions.has(m.id)}
 								editRequest={
 									editRequest && editRequest.session === state.sessionFile && editRequest.id === m.id
 										? editRequest

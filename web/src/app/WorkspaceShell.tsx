@@ -909,6 +909,7 @@ export function WorkspaceShell({
 																		toolsWrap={chat.settings?.toolsWrap ?? true}
 																		toolImages={chat.settings?.toolImagesEnabled ?? true}
 																		keepRecent={chat.settings?.keepRecentMessages}
+																		compactionPreviewTurns={chat.settings?.compactionPreviewTurns ?? 0}
 																		reversePagination={chat.settings?.reversePagination ?? false}
 																		minimalNewChat={chat.settings?.minimalNewChat ?? false}
 																		reasking={

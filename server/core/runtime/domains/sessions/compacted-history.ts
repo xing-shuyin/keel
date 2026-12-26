@@ -133,6 +133,18 @@ export function getCompactedMessages(
 		}
 
 		if (!targetCompaction || targetCompaction.type !== "compaction") {
+			// cs-<timestamp>-<seq>：compactionSummary 的 ui id。findEntryByUiId 对新构造的
+			// compactionSummary 取不到 seq（返回 1），压缩后它的下标不是 1 时匹配不上，
+			// 这里按 id 里的时间戳兜底匹配 compaction entry。
+			const m = /^cs-(\d+)-\d+$/.exec(String(compactionMessageId ?? ""));
+			if (m) {
+				const ts = Number(m[1]);
+				targetCompaction =
+					(allEntries.find((e) => e.type === "compaction" && new Date(e.timestamp ?? 0).getTime() === ts) as
+						SessionEntryLike | undefined) ?? null;
+			}
+		}
+		if (!targetCompaction || targetCompaction.type !== "compaction") {
 			return { messages: [], error: "compactedHistoryNotFound" };
 		}
 

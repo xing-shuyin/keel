@@ -18,6 +18,7 @@ type DisplaySettingsSlice = Pick<
 	| "toolsWrap"
 	| "toolImagesEnabled"
 	| "keepRecentMessages"
+	| "compactionPreviewTurns"
 	| "reversePagination"
 	| "showForkedParentSessions"
 	| "retainFinishedConversations"
@@ -48,6 +49,12 @@ export function DisplayTab({
 	useEffect(() => {
 		setKeepRecentDraft(String(settings.keepRecentMessages ?? 15));
 	}, [settings.keepRecentMessages]);
+	const [compactionPreviewDraft, setCompactionPreviewDraft] = useState<string>(
+		String(settings.compactionPreviewTurns ?? 0),
+	);
+	useEffect(() => {
+		setCompactionPreviewDraft(String(settings.compactionPreviewTurns ?? 0));
+	}, [settings.compactionPreviewTurns]);
 
 	return (
 		<>
@@ -138,6 +145,30 @@ export function DisplayTab({
 					enabled={presentAutoOpen}
 					onToggle={() => savePresentAutoOpen(!presentAutoOpen)}
 				/>
+				<FieldRow
+					label={t("compactionPreviewTurns")}
+					tip={t("compactionPreviewTurnsDesc")}
+					htmlFor="compaction-preview-turns"
+				>
+					<input
+						id="compaction-preview-turns"
+						className="set-input"
+						type="number"
+						min={0}
+						max={100}
+						step={1}
+						value={compactionPreviewDraft}
+						onChange={(e) => setCompactionPreviewDraft(e.target.value)}
+						onBlur={() => {
+							const n = Math.min(100, Math.max(0, Math.floor(Number(compactionPreviewDraft) || 0)));
+							setCompactionPreviewDraft(String(n));
+							if (n !== (settings.compactionPreviewTurns ?? 0)) onPatch({ compactionPreviewTurns: n });
+						}}
+						onKeyDown={(e) => {
+							if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+						}}
+					/>
+				</FieldRow>
 				<FieldRow label={t("bgTaskWakeMode")} tip={t("bgTaskWakeModeDesc")} htmlFor="bg-task-wake-mode">
 					<select
 						id="bg-task-wake-mode"

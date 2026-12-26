@@ -3,6 +3,7 @@ import {
 	normalizeBgCleanupMinutes,
 	normalizeCodemodeInlineBudget,
 	normalizeCodemodeMode,
+	normalizeCompactionPreviewTurns,
 	normalizeDisabledPluginTools,
 	normalizeKeepRecentMessages,
 	normalizeQueueMode,
@@ -39,6 +40,7 @@ export type SettingsViewKey =
 	| "promptDisabled"
 	| "disabledPluginTools"
 	| "keepRecentMessages"
+	| "compactionPreviewTurns"
 	| "toolWatchdogTimeoutMs"
 	| "bgAutoCleanupMin"
 	| "retryMaxAttempts"
@@ -78,6 +80,7 @@ export function buildSettingsView(input: SettingsViewInput): SettingsView {
 		}),
 		disabledPluginTools: normalizeDisabledPluginTools(pick("disabledPluginTools", asStringList)),
 		keepRecentMessages: normalizeKeepRecentMessages(pick("keepRecentMessages", asNumber)),
+		compactionPreviewTurns: normalizeCompactionPreviewTurns(pick("compactionPreviewTurns", asNumber)),
 		toolWatchdogTimeoutMs: normalizeToolWatchdogTimeoutMs(pick("toolWatchdogTimeoutMs", asNumber)),
 		bgAutoCleanupMin: normalizeBgCleanupMinutes(pick("bgAutoCleanupMin", asNumber)),
 		retryMaxAttempts: normalizeRetryMaxAttempts(pick("retryMaxAttempts", asNumber)),

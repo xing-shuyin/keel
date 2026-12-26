@@ -28,6 +28,7 @@ import {
 import {
 	DEFAULT_CODEMODE_INLINE_BUDGET,
 	DEFAULT_CODEMODE_MODE,
+	DEFAULT_COMPACTION_PREVIEW_TURNS,
 	DEFAULT_KEEP_RECENT_MESSAGES,
 	DEFAULT_RETRY_MAX_ATTEMPTS,
 	DEFAULT_TOOL_LAZY_LOADING,
@@ -40,6 +41,7 @@ import {
 	normalizeBgTaskWakeMode,
 	normalizeCodemodeInlineBudget,
 	normalizeCodemodeMode,
+	normalizeCompactionPreviewTurns,
 	normalizeDisabledPluginTools,
 	normalizeKeepRecentMessages,
 	normalizeQueueMode,
@@ -757,6 +759,7 @@ export class ClientStateStore {
 			toolsWrap: stored?.toolsWrap ?? (stored ? true : DEFAULT_CLIENT_SETTINGS.toolsWrap),
 			toolImagesEnabled: stored?.toolImagesEnabled ?? true,
 			keepRecentMessages: normalizeKeepRecentMessages(stored?.keepRecentMessages),
+			compactionPreviewTurns: normalizeCompactionPreviewTurns(stored?.compactionPreviewTurns),
 			reversePagination: stored?.reversePagination ?? false,
 			showForkedParentSessions: stored?.showForkedParentSessions ?? true,
 			retainFinishedConversations: stored?.retainFinishedConversations ?? false,
@@ -893,6 +896,9 @@ export class ClientStateStore {
 			toolImagesEnabled: settings.toolImagesEnabled ?? cur.toolImagesEnabled ?? true,
 			keepRecentMessages: normalizeKeepRecentMessages(
 				settings.keepRecentMessages ?? cur.keepRecentMessages ?? DEFAULT_KEEP_RECENT_MESSAGES,
+			),
+			compactionPreviewTurns: normalizeCompactionPreviewTurns(
+				settings.compactionPreviewTurns ?? cur.compactionPreviewTurns ?? DEFAULT_COMPACTION_PREVIEW_TURNS,
 			),
 			reversePagination: settings.reversePagination ?? cur.reversePagination ?? false,
 			showForkedParentSessions: settings.showForkedParentSessions ?? cur.showForkedParentSessions ?? true,

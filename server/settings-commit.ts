@@ -2,6 +2,7 @@ import { mergeBotDraftSettings, type BotDraftSettings } from "./bot-draft-settin
 import {
 	normalizeBgCleanupMinutes,
 	normalizeBgTaskWakeMode,
+	normalizeCompactionPreviewTurns,
 	normalizeDisabledPluginTools,
 	normalizeKeepRecentMessages,
 	normalizeRetryMaxAttempts,
@@ -193,6 +194,9 @@ export function commitSettingsPatch(
 	}
 	if (partial.keepRecentMessages !== undefined) {
 		next.keepRecentMessages = normalizeKeepRecentMessages(partial.keepRecentMessages);
+	}
+	if (partial.compactionPreviewTurns !== undefined) {
+		next.compactionPreviewTurns = normalizeCompactionPreviewTurns(partial.compactionPreviewTurns);
 	}
 	if (partial.skillsFullText !== undefined) next.skillsFullText = normalizeSkillList(partial.skillsFullText);
 	if (partial.skillsCatalogMaxDesc !== undefined) {

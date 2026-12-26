@@ -423,6 +423,7 @@ export type ClientMessage =
 			toolsWrap?: boolean;
 			toolImagesEnabled?: boolean;
 			keepRecentMessages?: number;
+			compactionPreviewTurns?: number;
 			reversePagination?: boolean;
 			showForkedParentSessions?: boolean;
 			retainFinishedConversations?: boolean;

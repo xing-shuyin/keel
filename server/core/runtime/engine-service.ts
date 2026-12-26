@@ -342,6 +342,7 @@ export interface DispatchSession {
 		toolsWrap?: boolean;
 		toolImagesEnabled?: boolean;
 		keepRecentMessages?: number;
+		compactionPreviewTurns?: number;
 		showForkedParentSessions?: boolean;
 		visionBridgeEnabled?: boolean;
 		visionBridgeModel?: string | null;

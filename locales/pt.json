@@ -1129,6 +1129,8 @@
 		"compactingReasonOverflow": "Acionado automaticamente (estouro de contexto)",
 		"compactionFrom": "Compactado de {tokens} tokens",
 		"compactionKeptHint": "O histórico anterior foi reunido neste resumo; apenas as mensagens recentes permanecem no contexto",
+		"compactionPreviewTurns": "Compaction Preview Turns",
+		"compactionPreviewTurnsDesc": "Read-only preview of recent turns below compaction cards; 0 disables it without changing context",
 		"viewCompactedHistory": "Ver histórico recolhido",
 		"hideCompactedHistory": "Ocultar histórico recolhido",
 		"compactedHistoryLoading": "Extraindo as mensagens do histórico recolhido…",
