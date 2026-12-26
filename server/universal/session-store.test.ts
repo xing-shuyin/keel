@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { UniversalSessionStore } from "./session-store.js";
-import { normalizePathKey } from "../client-state.js";
 import type { UniversalConversation } from "./universal-types.js";
 
 const tempDirs: string[] = [];

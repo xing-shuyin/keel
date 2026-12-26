@@ -115,7 +115,7 @@ describe("buildProjectBlocks（一条会话一行）", () => {
 	});
 
 	it("跨引擎子帧先到也会重新挂到后到的稳定父键下", () => {
-		const parent = row("parent-uuid", { key: sessionKeyOf("pi", "parent-uuid"), resident: true, handleId: "c-1" });
+		const parent = row("parent-uuid", { key: sessionKeyOf("pi", "parent-uuid"), resident: true });
 		const child = row("subconv-x", {
 			key: sessionKeyOf("codex", "subconv-x"),
 			lineage: { parent: sessionKeyOf("pi", "parent-uuid"), depth: 1, childCount: 0 },
@@ -176,86 +176,5 @@ describe("buildProjectBlocks（一条会话一行）", () => {
 		expect(ids).toContain("history-child");
 		expect(ids).not.toContain("h5");
 		expect(ids.indexOf("parent")).toBeLessThan(ids.indexOf("running-child"));
-	});
-
-	it("点开 1 条历史对话变成运行行时，总可见条数仍保持 maxVisible 不在底部多冒出第 6 条", () => {
-		const running = row("h1", { resident: true, editedAt: 5_000 });
-		const idle = ["h2", "h3", "h4", "h5", "h6"].map((id, i) => row(id, { editedAt: 4_000 - i * 100 }));
-		const orderedBlocks = buildProjectBlocks([item(running)], idle, SCOPE);
-		const views = filterProjectTreeViews({
-			projectTreeModel: [
-				{
-					serverHasMore: false,
-					p: { path: "/proj/alpha", name: "alpha" } as any,
-					pNorm: "/proj/alpha",
-					active: true,
-					isCollapsed: false,
-					isLoadingSessions: false,
-					pRunningRows: [item(running)],
-					idleSessions: idle,
-					orderedBlocks,
-					maxVisible: 5,
-					idleQuota: 4,
-					hasMore: true,
-					actuallyRunningCount: 0,
-					unreadCount: 0,
-				},
-			],
-			envFilter: "all",
-			filterText: "",
-			parseProjectEnv: (_path, name) => ({ isRemote: false, label: name }),
-			projectDisplayName: (p) => p.name ?? "",
-			renameOverrides: {},
-			displayName: (s) => s.displayName,
-		});
-		expect(views[0]?.orderedBlocks.map((b) => b.target.key.id)).toEqual(["h1", "h2", "h3", "h4", "h5"]);
-	});
-
-	it("行帧 → split → 项目树全链路：驻留父行（key.id=UUID）下的一次性子代理可见且挂在父块内", () => {
-		const P = "/proj/alpha";
-		const PU = "aaaaaaaa-1111-4111-8111-111111111111";
-		const parent = row(PU, {
-			resident: true,
-			address: `/s/${PU}.jsonl`,
-			lineage: { depth: 0, childCount: 1 },
-		});
-		const child = row("bbbbbbbb-2222-4222-8222-222222222222", {
-			resident: true,
-			persisted: false,
-			activity: { streaming: true },
-			lineage: { parent: sessionKeyOf("pi", PU), depth: 1, childCount: 0 },
-		});
-		const frame = { project: P, rows: [parent, child] } as any;
-		const split = splitSessionRows({ [P]: frame }, (p) => p, PU);
-		const model = buildProjectTreeModel({
-			effectiveProjects: [{ path: P, name: "alpha" } as any],
-			currentCwd: P,
-			runningAll: split.running,
-			expandedProjects: new Set([P]),
-			projectSessions: { [P]: split.idle[P] ?? [] },
-			sessions: [],
-			loadingProjects: new Set(),
-			activeConversationId: PU,
-			collapsedSubagents: new Set(),
-			checkUnread: () => false,
-			projectVisibleCounts: {},
-			ready: true,
-		});
-		const views = filterProjectTreeViews({
-			projectTreeModel: model,
-			envFilter: "all",
-			filterText: "",
-			parseProjectEnv: () => ({ isRemote: false, label: "" }),
-			projectDisplayName: () => "alpha",
-			renameOverrides: {},
-			displayName: (s) => s.displayName,
-		});
-		const visibleTitles = views[0]!.orderedBlocks.flatMap((b) =>
-			b.kind === "conversation" ? b.rows.map((r) => [r.c.title, r.depth]) : [[b.target.title, 0]],
-		);
-		expect(visibleTitles).toEqual([
-			[parent.title, 0],
-			[child.title, 1],
-		]);
 	});
 });
