@@ -31,7 +31,7 @@ test.describe("会话 recap", () => {
 			text: '{"goal":"给 keel 加会话 recap","now":"跑通了端到端","next":"提 PR"}',
 		});
 
-		await page.goto(appUrl);
+		await page.goto(appUrl.baseUrl);
 		const textarea = page.locator(".inputbox textarea");
 		await expect(textarea).toBeEnabled({ timeout: 15_000 });
 		await enableRecap(page);
@@ -80,7 +80,7 @@ test.describe("会话 recap", () => {
 		await page.addInitScript(() => {
 			localStorage.setItem("keel.recap.settings.v1", JSON.stringify({ enabled: true, model: "mock/mock-gpt" }));
 		});
-		await page.goto(appUrl);
+		await page.goto(appUrl.baseUrl);
 		const textarea = page.locator(".inputbox textarea");
 		await expect(textarea).toBeEnabled({ timeout: 15_000 });
 

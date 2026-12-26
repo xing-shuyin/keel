@@ -611,9 +611,23 @@ export function createEngineSessionRegistry(deps: EngineSessionDeps): SessionReg
 					requestOwnerPublish,
 					drainParkedPrompts: () => void runtime.drainParkedPrompts(conv.id),
 				});
+				// SDK 内置斜杠命令（如 `/name`）直接写 session_info 并发 `session_info_changed`，
+				// 不经过宿主 renameSession：在此同步驻留内存标题并刷新侧栏会话行。
+				const offInfoChanged = opened.session?.subscribe?.((event: unknown) => {
+					if (!event || typeof event !== "object") return;
+					const type = (event as { type?: string }).type;
+					if (type !== "session_info_changed") return;
+					const name =
+						typeof (event as { name?: unknown }).name === "string" ? (event as { name: string }).name.trim() : "";
+					if (!name) return;
+					conv.rename(name);
+					runtime.publisher.request();
+					void runtime.optionalFrames()?.refreshSessions?.();
+				});
 				unsubscribers.set(conv.id, () => {
 					offPlugin();
 					offCompaction?.();
+					if (typeof offInfoChanged === "function") offInfoChanged();
 				});
 				return projectMemoryRestore;
 			},

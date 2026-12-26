@@ -14,9 +14,9 @@ const LONG_REPLY = Array.from({ length: 160 }, (_, i) => `- 第 ${i + 1} 行长�
 /** 18 个汉字；连打几次就会折行，把输入框顶高几行。 */
 const DRAFT = "这是一段比较长的中文草稿用来触发折行";
 
-async function openLongTranscript(page: Page, appUrl: string, mockLlm: { enqueue: (x: unknown) => void }) {
+async function openLongTranscript(page: Page, appUrl: { baseUrl: string }, mockLlm: { enqueue: (x: unknown) => void }) {
 	mockLlm.enqueue({ sticky: true, text: `长回复如下：\n\n${LONG_REPLY}` });
-	await page.goto(appUrl);
+	await page.goto(appUrl.baseUrl);
 	const textarea = page.locator(".inputbox textarea");
 	await expect(textarea).toBeEnabled({ timeout: 20_000 });
 	await textarea.fill("请给一段长回复");
@@ -47,7 +47,7 @@ async function readTranscript(page: Page) {
 
 test.describe("输入框长高不许动用户的阅读位置（issue #1152）", () => {
 	test("向上翻着看历史时打字，正文原地不动", async ({ page, appUrl, mockLlm }) => {
-		const textarea = await openLongTranscript(page, appUrl, mockLlm);
+		const textarea = await openLongTranscript(page, { baseUrl: appUrl.baseUrl }, mockLlm);
 		const transcript = page.locator("[data-chat-transcript]").first();
 		await transcript.hover();
 		await page.mouse.wheel(0, -1600);
@@ -69,7 +69,7 @@ test.describe("输入框长高不许动用户的阅读位置（issue #1152）", 
 	});
 
 	test("贴底时打字，正文继续贴底", async ({ page, appUrl, mockLlm }) => {
-		const textarea = await openLongTranscript(page, appUrl, mockLlm);
+		const textarea = await openLongTranscript(page, { baseUrl: appUrl.baseUrl }, mockLlm);
 		const before = await readTranscript(page);
 		expect(Math.abs(before.dist)).toBeLessThanOrEqual(1);
 

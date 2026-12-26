@@ -197,7 +197,9 @@ export function createConversationBridge(ports: ConversationBridgePorts) {
 		resolveAlias: (key) => aliasIndex.resolve({ key }) ?? key,
 		close: (key) => {
 			const local = resolveLocalKey(key);
-			return Promise.resolve(ports.cs.dismissConversation(local.convId || key.id, true, false));
+			// pi 的会话行 id 是 session id；没有驻留句柄时传转录路径，由 dismissConversation 按 sessionFile 解析。
+			const target = local.convId || local.sessionFile || key.id;
+			return Promise.resolve(ports.cs.dismissConversation(target, true, false));
 		},
 		delete: async (key) => {
 			if (ports.engineId === "pi") {

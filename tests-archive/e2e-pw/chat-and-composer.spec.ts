@@ -5,7 +5,7 @@ test.describe("输入框日常路径（迁移自 02-chat-and-composer）", () =>
 	test("斜杠菜单、文件附件芯片、发送消息、安静模式开关", async ({ page, appUrl, workDir, mockLlm }) => {
 		mockLlm.enqueue({ match: "Hello from PW E2E", text: "收到。" });
 
-		await page.goto(appUrl);
+		await page.goto(appUrl.baseUrl);
 		const textarea = page.locator(".inputbox textarea");
 		await expect(textarea).toBeEnabled({ timeout: 15_000 });
 
@@ -16,6 +16,10 @@ test.describe("输入框日常路径（迁移自 02-chat-and-composer）", () =>
 		await expect(page.locator(".slash-item").first()).toBeVisible({ timeout: 5_000 });
 		await page.keyboard.press("Escape");
 		await textarea.fill("");
+		await expect(textarea).toHaveValue("");
+		// 等斜杠菜单关闭与空输入状态提交完成再注入附件，避免清空回调把新注入的附件 token 剥掉
+		await expect(page.locator(".slash-menu")).toHaveCount(0);
+		await page.waitForTimeout(300);
 
 		// 2. 添加本地附件并验证附件芯片渲染与移除
 		await page.locator('.inputbox input[type="file"]').first().setInputFiles(join(workDir, "hello.ts"));

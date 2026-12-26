@@ -6,7 +6,7 @@ test.use({ initGit: true });
 
 test.describe("右侧工作区与内置终端（迁移自 06-workspace-right-panel）", () => {
 	test("文件树预览、Git SCM 变更追踪、内置终端真实执行命令", async ({ page, appUrl, workDir }) => {
-		await page.goto(appUrl);
+		await page.goto(appUrl.baseUrl);
 		await expect(page.locator(".inputbox textarea")).toBeEnabled({ timeout: 15_000 });
 
 		// 1. 右侧文件树列出 hello.ts，点击后打开文件预览并展示正文

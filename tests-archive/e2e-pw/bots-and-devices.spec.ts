@@ -2,7 +2,7 @@ import { expect, openBarItem, test } from "./fixtures.js";
 
 test.describe("智能体区与设备中心（迁移自 07-bots-and-devices）", () => {
 	test("侧栏 Bot 分区与新建菜单、进入设备中心并返回对话", async ({ page, appUrl }) => {
-		await page.goto(appUrl);
+		await page.goto(appUrl.baseUrl);
 		await expect(page.locator(".inputbox textarea")).toBeEnabled({ timeout: 15_000 });
 
 		await expect(page.locator(".lp-bots-section")).toHaveCount(1);

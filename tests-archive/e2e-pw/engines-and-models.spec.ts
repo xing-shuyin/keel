@@ -2,7 +2,7 @@ import { expect, test } from "./fixtures.js";
 
 test.describe("引擎与模型选择器（迁移自 04-engines-and-models）", () => {
 	test("引擎全集渲染、当前引擎选中态、Pi 下不渲染 DSH 预设条", async ({ page, appUrl }) => {
-		await page.goto(appUrl);
+		await page.goto(appUrl.baseUrl);
 		await expect(page.locator(".inputbox textarea")).toBeEnabled({ timeout: 15_000 });
 
 		const engineBtn = page.locator(".engine-picker-btn").first();

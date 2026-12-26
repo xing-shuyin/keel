@@ -202,7 +202,7 @@ export class MultiEngineBroker {
 			this.frames.recordSessionRows(engine, msg.project, msg.rows, msg.hasMore);
 			this.recordSessionRowsRouting(engine, msg.project, msg.rows);
 			this.options.sessionDirectory?.noteSessionRows(engine, msg.rows);
-			this.emitMergedSessionRows(msg.project);
+			this.emitMergedSessionRows(msg.project, msg.requestId);
 			return;
 		}
 		if (msg.type === "session_search_results") {
@@ -241,10 +241,11 @@ export class MultiEngineBroker {
 	}
 
 	/** 把某项目的跨引擎会话行合并后发给客户端（历史列表的唯一出帧口）。 */
-	private emitMergedSessionRows(project: string): void {
+	private emitMergedSessionRows(project: string, requestId?: string): void {
 		const merged = this.frames.mergedSessionRows(project);
 		if (!merged) return;
-		this.options.send({ type: "session_rows", ...merged });
+		// 保留触发本次扫描的 requestId：前端「显示更多」只认带同一 requestId 的会话行回执结账。
+		this.options.send({ type: "session_rows", ...merged, ...(requestId ? { requestId } : {}) });
 	}
 
 	private sendForegroundFrame(engine: EngineId, msg: ServerMessage): void {

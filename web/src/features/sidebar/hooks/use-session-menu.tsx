@@ -264,7 +264,13 @@ export function useSessionMenu({
 				}
 				if (scopeId) {
 					const cur = conversations.find((c) => rowId(c) === scopeId);
-					panelSend({ type: "pin_conversation", id: scopeId, pinned: !cur?.pinned });
+					// 统一后行 id 是会话行账 id，不是 conv registry 句柄；pin_conversation 按 registry 查会拒。
+					// 走 session_command pin：pi 按转录文件落盘，universal 按 convId 落盘，归属 cwd 一致。
+					if (cur?.key) {
+						panelSend({ type: "session_command", key: cur.key, op: "pin", pinned: !cur.pinned });
+					} else {
+						panelSend({ type: "pin_conversation", id: scopeId, pinned: !cur?.pinned });
+					}
 				}
 				return;
 			}

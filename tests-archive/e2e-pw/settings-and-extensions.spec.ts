@@ -2,7 +2,7 @@ import { expect, test } from "./fixtures.js";
 
 test.describe("设置弹窗骨架与页签过滤（迁移自 05-settings-and-extensions）", () => {
 	test("打开设置、遍历所有页签非空且高亮、关键字过滤、Esc 关闭", async ({ page, appUrl }) => {
-		await page.goto(appUrl);
+		await page.goto(appUrl.baseUrl);
 		await expect(page.locator(".inputbox textarea")).toBeEnabled({ timeout: 15_000 });
 
 		const settingsBtn = page.getByRole("button", { name: /设置/ }).first();

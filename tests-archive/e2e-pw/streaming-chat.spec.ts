@@ -9,7 +9,7 @@ test.describe("Mock LLM 全栈流式对话与工具调用 E2E", () => {
 			delayMs: 20,
 		});
 
-		await page.goto(appUrl);
+		await page.goto(appUrl.baseUrl);
 		const textarea = page.locator(".inputbox textarea");
 		await expect(textarea).toBeEnabled({ timeout: 15_000 });
 
@@ -38,7 +38,7 @@ test.describe("Mock LLM 全栈流式对话与工具调用 E2E", () => {
 			text: '已读取 hello.ts，其中导出了 greeting = "keel"。',
 		});
 
-		await page.goto(appUrl);
+		await page.goto(appUrl.baseUrl);
 		const textarea = page.locator(".inputbox textarea");
 		await expect(textarea).toBeEnabled({ timeout: 15_000 });
 
@@ -63,7 +63,7 @@ test.describe("Mock LLM 全栈流式对话与工具调用 E2E", () => {
 			text: "错误恢复后成功返回。",
 		});
 
-		await page.goto(appUrl);
+		await page.goto(appUrl.baseUrl);
 		const textarea = page.locator(".inputbox textarea");
 		const sendBtn = page.getByRole("button", { name: /发送/ });
 		await expect(textarea).toBeEnabled({ timeout: 15_000 });
@@ -87,7 +87,7 @@ test.describe("Mock LLM 全栈流式对话与工具调用 E2E", () => {
 			text: "移动端流式回复正常。",
 		});
 
-		await page.goto(appUrl);
+		await page.goto(appUrl.baseUrl);
 		const textarea = page.locator(".inputbox textarea");
 		const sendBtn = page.getByRole("button", { name: /发送/ });
 		await expect(textarea).toBeEnabled({ timeout: 15_000 });
@@ -122,7 +122,7 @@ test.describe("Mock LLM 全栈流式对话与工具调用 E2E", () => {
 			text: "bash 命令执行完成：hello-from-bash。",
 		});
 
-		await page.goto(appUrl);
+		await page.goto(appUrl.baseUrl);
 		const textarea = page.locator(".inputbox textarea");
 		const sendBtn = page.getByRole("button", { name: /发送/ });
 		await expect(textarea).toBeEnabled({ timeout: 15_000 });

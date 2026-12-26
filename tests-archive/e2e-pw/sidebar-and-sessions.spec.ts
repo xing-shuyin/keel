@@ -6,7 +6,7 @@ test.describe("左栏会话生命周期与全局搜索（迁移自 03-sidebar-an
 	test("新建对话 → 发送消息生成会话行 → Ctrl+K 搜索命中 → 刷新持久化恢复", async ({ page, appUrl, mockLlm }) => {
 		mockLlm.enqueue({ match: MARKER, text: "会话已持久化。" });
 
-		await page.goto(appUrl);
+		await page.goto(appUrl.baseUrl);
 		const textarea = page.locator(".inputbox textarea");
 		await expect(textarea).toBeEnabled({ timeout: 15_000 });
 		await expect(page.locator(".lp-panel").first()).toBeVisible();

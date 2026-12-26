@@ -38,7 +38,7 @@ const COMPOSER_COMPLETE_PROMPT_MARKER = DEFAULT_COMPOSER_COMPLETE_PROMPT.split("
 export type KeelFixture = {
 	authToken: string | undefined;
 	initGit: boolean;
-	appUrl: string;
+	appUrl: { baseUrl: string; stateDir: string };
 	workDir: string;
 	mockLlm: Awaited<ReturnType<typeof startMockLlmServer>>;
 };
@@ -145,7 +145,7 @@ export const test = base.extend<KeelFixture>({
 		}
 
 		try {
-			await use(baseUrl);
+			await use({ baseUrl, stateDir: rootDir });
 		} finally {
 			if (server.pid) killTree(server.pid);
 			freePort(port);

@@ -29,7 +29,7 @@ const imageChip = (page: Page) => page.locator(".attach-chip.image");
 test.describe("输入框草稿携带附件（#1129）", () => {
 	test("粘贴截图后切会话再切回，文字与附件一起恢复（刷新后仍在）", async ({ page, appUrl, mockLlm }) => {
 		mockLlm.enqueue({ match: "会话A起点", text: "收到。" });
-		await page.goto(appUrl);
+		await page.goto(appUrl.baseUrl);
 		const textarea = page.locator(".inputbox textarea");
 		await expect(textarea).toBeEnabled({ timeout: 15_000 });
 
@@ -73,7 +73,7 @@ test.describe("输入框草稿携带附件（#1129）", () => {
 test.describe("输入框草稿携带附件（#1129）· 只有附件与撤销", () => {
 	test("只贴一张图（没有文字）也随会话恢复；撤掉后不留幽灵草稿", async ({ page, appUrl, mockLlm }) => {
 		mockLlm.enqueue({ match: "会话B起点", text: "收到。" });
-		await page.goto(appUrl);
+		await page.goto(appUrl.baseUrl);
 		const textarea = page.locator(".inputbox textarea");
 		await expect(textarea).toBeEnabled({ timeout: 15_000 });
 

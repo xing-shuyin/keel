@@ -6,6 +6,7 @@ import type { Conversation, ConversationRegistry } from "../kernel/conversation/
 import { dismissConversation, renameConversation, renameSession } from "../domains/sessions/index.js";
 import { buildProjectScriptsFrame } from "../project-scripts.js";
 import { restoreWorkspaceUriFromSessionDir } from "../remote-workspace.js";
+import { normalizePathKey } from "../projects-schema.js";
 import { readCwdFromSessionHeader } from "../session-search.js";
 
 export interface ConversationDispatchOptions {
@@ -258,15 +259,24 @@ export function createConversationDispatchHandlers(options: ConversationDispatch
 		},
 
 		async dismissConversation(id: string, withFinishedSubagents?: boolean): Promise<void> {
-			const conversation = options.registry.get(id as ConversationId);
+			// 侧栏会话行传入的 key 可能是 session_file / 会话 id（如 session_command close），
+			// 不一定等于驻留注册表里的 conversation.id；先按句柄查，再按转录路径兜底解析。
+			let conversation = options.registry.get(id as ConversationId);
+			if (!conversation) {
+				const want = normalizePathKey(id);
+				conversation =
+					(typeof options.registry.bySessionFile === "function" ? options.registry.bySessionFile(id) : undefined) ??
+					options.registry.list().find((c) => c.meta.sessionFile && normalizePathKey(c.meta.sessionFile) === want);
+			}
 			if (!conversation) {
 				notice("warning", "该对话不存在或已关闭", "This conversation does not exist or is already closed");
 				return;
 			}
+			const handleId = conversation.id;
 			// 老 `vacateActive`：移出的就是当前对话时，先给活动指针找个接替者。腾不开就不移出——
 			// 否则活动指针（快照 / 列表的 `conversationId`）会指向一条已经摘出注册表的对话。
-			if (options.registry.activeId() === id) {
-				const vacated = (await options.vacateActive?.(id)) ?? false;
+			if (options.registry.activeId() === handleId) {
+				const vacated = (await options.vacateActive?.(handleId)) ?? false;
 				if (!vacated) {
 					notice(
 						"warning",
@@ -282,7 +292,7 @@ export function createConversationDispatchHandlers(options: ConversationDispatch
 			const sessionFile = conversation.meta.sessionFile;
 			const res = await dismissConversation({
 				registry: options.registry,
-				conversationId: id as ConversationId,
+				conversationId: handleId,
 				withFinishedSubagents,
 				now: () => options.now(),
 				...(options.isAllowedPath ? { isAllowedPath: options.isAllowedPath } : {}),

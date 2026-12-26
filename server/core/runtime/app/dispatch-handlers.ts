@@ -412,9 +412,9 @@ export function createDispatchHandlers(runtime: DispatchRuntime): DispatchAssemb
 		now: () => runtime.options.clock.now(),
 		...(runtime.options.sessions ? { closeSession: (id: string) => runtime.options.sessions?.close(id as never) } : {}),
 		...(runtime.options.isAllowedPath ? { isAllowedPath: runtime.options.isAllowedPath } : {}),
-		refreshSessions: async (cwd?: string) => {
+		refreshSessions: async (requestId?: string) => {
 			const f = runtime.optionalFrames();
-			await (cwd && f?.refreshSessionsFor ? f.refreshSessionsFor(cwd) : f?.refreshSessions());
+			await f?.refreshSessions(requestId);
 		},
 		isBackgroundActive: (conv: Conversation) => isConvBackgroundActive(runtime.options.retainEvidence, conv),
 		...(runtime.options.stateStore
@@ -571,7 +571,8 @@ export function createDispatchHandlers(runtime: DispatchRuntime): DispatchAssemb
 			filter?: SessionTreeFilter;
 		}) => surface.trees().navigateSessionTree(input),
 		// 跨项目刷列表：钉子落在会话归属项目上，但那个项目目录只有宿主认得，这里只重扫当前项目。
-		pushSessionsForCwd: (targetCwd: string) => frames().refreshSessionsFor?.(targetCwd) ?? Promise.resolve(),
+		pushSessionsForCwd: (targetCwd: string, requestId?: string) =>
+			frames().refreshSessionsFor?.(targetCwd, requestId) ?? Promise.resolve(),
 		setModel: (modelId: string, options?: { remember?: boolean; conversationId?: string }) =>
 			models.setModel(modelId, options),
 		setDefaultModel: (modelId: string) => models.setDefaultModel(modelId),

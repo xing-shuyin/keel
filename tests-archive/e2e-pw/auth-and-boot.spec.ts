@@ -6,7 +6,7 @@ test.use({ authToken: TOKEN });
 
 test.describe("口令登录与 Cookie 续期链路（迁移自 01-auth-and-boot）", () => {
 	test("未登录返回 401 原生表单、错误口令拦截、正确口令登录且刷新保持登录态", async ({ page, appUrl }) => {
-		const res = await page.goto(appUrl);
+		const res = await page.goto(appUrl.baseUrl);
 		expect(res?.status()).toBe(401);
 
 		const form = page.locator("#auth-form");

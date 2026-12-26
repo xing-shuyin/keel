@@ -100,14 +100,27 @@ export function buildClientFrames(opts: {
 		cachedScans.set(reqKey, scan);
 		emitSessionRows(scan);
 	};
-	const pushSessionsFor = async (targetCwd: string): Promise<void> => {
+	const pushSessionsFor = async (targetCwd: string, requestId?: string): Promise<void> => {
+		if (requestId) runtime.sessionListRequestIds?.set(normalizePathKey(targetCwd), requestId);
 		// 客户端请求过这个项目后，回合收尾才知道该自动补推哪一份历史列表。
 		runtime.noteSessionsRequested(targetCwd);
 		// 条数是前端 `list_sessions.limit` 按项目设的（`setSessionListLimit`）：帧出口只按它截断，`hasMore` 跟着算。
 		const limit = sessionListLimitOf(runtime.sessionLimits, targetCwd);
 		const key = normalizePathKey(targetCwd);
 		const existing = scanJobs.get(key);
-		if (existing && existing.limit === limit) return existing.promise;
+		if (existing && existing.limit === limit) {
+			await existing.promise;
+			if (requestId && runtime.sessionListRequestIds?.has(key)) {
+				// 复用的扫描已经出过帧，没被它消费：立即用缓存行重发一次带 requestId 的会话行帧。
+				const cached = cachedScans.get(key);
+				if (cached) {
+					runtime.sessionListRequestIds.delete(key);
+					emitSessionRows({ ...cached, requestId });
+					return;
+				}
+			}
+			return;
+		}
 		const promise = runScan(targetCwd, limit).finally(() => {
 			if (scanJobs.get(key)?.promise === promise) scanJobs.delete(key);
 		});
@@ -123,15 +136,15 @@ export function buildClientFrames(opts: {
 		pushProjects: async () => {
 			await pushProjects({ transport, clientId, cwd: runtime.cwd, source: projectSource });
 		},
-		refreshSessions: async () => {
+		refreshSessions: async (requestId?: string) => {
 			if (!runtime.cwd) return;
-			await pushSessionsFor(runtime.cwd);
+			await pushSessionsFor(runtime.cwd, requestId);
 		},
 		// 侧栏展开非当前项目或钉子落在目标项目时，按 targetCwd 扫对应的会话目录并推帧。
-		refreshSessionsFor: async (targetCwd: string) => {
+		refreshSessionsFor: async (targetCwd: string, requestId?: string) => {
 			// 两个分支的根与归属过滤都由 `historyScanFor(targetCwd)` 定：不再分「当前项目走 historyRoot、
 			// 其他项目走 historyRootFor」（两份解析就有两套口径）。
-			await pushSessionsFor(targetCwd);
+			await pushSessionsFor(targetCwd, requestId);
 		},
 		// 运行态 / 激活对话 / elsewhere 变化：用缓存条目 + 当前事实重发 `session_rows`（不重扫磁盘）。
 		resendSessionRows: () => {

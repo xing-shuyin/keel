@@ -38,9 +38,9 @@ export type SessionTitleResult = { title: string } | void;
 /** 连接期帧：由组合根装配（适配器/域都在 app 层之外），运行时不自己认识它们。 */
 export interface ClientFrames {
 	pushSettings(): void;
-	refreshSessions(): Promise<void>;
+	refreshSessions(requestId?: string): Promise<void>;
 	/** 只重扫当前项目；`targetCwd` 不是当前项目时不动（别的项目的会话目录只有宿主认得）。 */
-	refreshSessionsFor?(targetCwd: string): Promise<void>;
+	refreshSessionsFor?(targetCwd: string, requestId?: string): Promise<void>;
 	/** 用缓存的最近一次扫盘结果 + 当前运行态重发 `session_rows`（不重扫磁盘；运行态/激活/elsewhere 变化走这里）。 */
 	resendSessionRows?(): void;
 	pushProjects(): Promise<void>;

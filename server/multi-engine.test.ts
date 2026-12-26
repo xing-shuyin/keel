@@ -151,3 +151,18 @@ describe("MultiEngineBroker · session_rows 推导引擎归属路由", () => {
 		expect(sent.some((m) => m.type === "session_rows")).toBe(true);
 	});
 });
+
+describe("MultiEngineBroker · session_rows requestId 透传（显示更多回执）", () => {
+	it("引擎携带 requestId 的 session_rows 合并重发时保留 requestId", async () => {
+		const { broker, sent, sinks } = setup();
+		await broker.ensureAttached("pi");
+		sinks.get("pi")!({
+			type: "session_rows",
+			project: "/repo/app",
+			requestId: "req-page-2",
+			rows: [row("pi", "sid-1", { address: "/agent/sessions/proj/a.jsonl" })],
+		} as never);
+		const frame = [...sent].reverse().find((m) => m.type === "session_rows") as { requestId?: string };
+		expect(frame.requestId).toBe("req-page-2");
+	});
+});

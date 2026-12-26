@@ -84,6 +84,8 @@ export function useComposerDraft({
 	const draftScopeRef = useRef<string | null>(null);
 	/** 作用域 effect 是否已经跑过：首次运行是「挂载」，不是切换。 */
 	const scopeInitializedRef = useRef(false);
+	/** 上一次草稿作用域对应的 conversationId：同一对话内占位 sessionId（如 c-1）升级为真实 session uuid 时不变。 */
+	const scopeConversationIdRef = useRef<string | null>(conversationId ?? null);
 	const pendingCarryOverRef = useRef<{
 		text: string;
 		attachments: DraftAttachmentRef[];
@@ -238,6 +240,8 @@ export function useComposerDraft({
 		// 第一次跑只是「挂载时把作用域写进去」，不是切换（挂载时用户还没机会动输入框）。
 		const transitionedScope = scopeInitializedRef.current;
 		scopeInitializedRef.current = true;
+		const previousConversationId = scopeConversationIdRef.current;
+		scopeConversationIdRef.current = conversationId ?? null;
 		draftScopeRef.current = draftSessionKey;
 		const carryInfo = pendingCarryOverRef.current;
 		pendingCarryOverRef.current = null;
@@ -268,12 +272,29 @@ export function useComposerDraft({
 				nextScope: draftSessionKey,
 				touched: touchedRef.current,
 			});
+		// 同一对话内占位 sessionId（如 c-1）随模型/配置就绪升级为真实 session uuid，也不该清空输入。
+		const sessionUpgradeInSameConversation =
+			transitionedScope &&
+			previousScope !== null &&
+			Boolean(conversationId) &&
+			previousConversationId === conversationId;
 		if (adoptFirstIdentity && !shouldPreserve) {
 			appliedDraftTsRef.current = Date.now();
 			lastEditTsRef.current = appliedDraftTsRef.current;
 			if (draftLocalKey && sessionId) {
 				persistComposerDraft(sessionId, draftLocalKey, textMirrorRef.current, lastEditTsRef.current);
 			}
+		} else if (sessionUpgradeInSameConversation && draftLocalKey && sessionId) {
+			touchedRef.current = true;
+			appliedDraftTsRef.current = Date.now();
+			lastEditTsRef.current = appliedDraftTsRef.current;
+			persistComposerDraft(
+				sessionId,
+				draftLocalKey,
+				textMirrorRef.current,
+				lastEditTsRef.current,
+				attachmentsRef.current as unknown as DraftAttachmentRef[],
+			);
 		}
 
 		if (shouldPreserve && carryText !== null && draftLocalKey && sessionId) {
@@ -286,7 +307,7 @@ export function useComposerDraft({
 			if (!hasExistingDraft) {
 				persistComposerDraft(sessionId, draftLocalKey, carryText, lastEditTsRef.current, carryAttachments);
 			}
-		} else if (!adoptFirstIdentity) {
+		} else if (!adoptFirstIdentity && !sessionUpgradeInSameConversation) {
 			touchedRef.current = false;
 			appliedDraftTsRef.current = 0;
 			textMirrorRef.current = "";

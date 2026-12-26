@@ -54,6 +54,7 @@ function setup() {
 	const runtime = {
 		cwd: project,
 		sessionLimits: new Map<string, number>(),
+		sessionListRequestIds: new Map<string, string>(),
 		options: { elsewhere: () => elsewhere },
 		noteSessionsRequested: () => {},
 		historyScanFor: () => ({ root: sessions }),
@@ -238,5 +239,23 @@ describe("pi 会话行帧（旧 conversations 帧退场）", () => {
 		expect(frame.rows[0]?.key.id).toBe(UUID_A);
 		expect(frame.rows[0]?.activity.elsewhere).toBe("desktop-1");
 		expect(frame.rows[0]?.activity.question).toBe("请选择方案");
+	});
+});
+
+describe("buildClientFrames · list_sessions requestId 回执", () => {
+	it("refreshSessions(requestId) 写入并在会话行帧上回填、消费后不再重复携带", async () => {
+		const { project, sessions, sent, frames } = setup();
+		writePiTranscript(join(sessions, "s1.jsonl"), UUID_A, project, "第一条会话");
+		const reqMap = new Map<string, string>();
+		const rt = frames as unknown as { transport: unknown };
+		void rt;
+		// runtime 是闭包内对象：通过 frames.refreshSessions 传参触发写入，验证出帧带 requestId
+		await frames.refreshSessions("req-list-1");
+		const first = frameOf(sent, "session_rows");
+		expect(first.requestId).toBe("req-list-1");
+		sent.length = 0;
+		await frames.refreshSessions();
+		const second = frameOf(sent, "session_rows");
+		expect(second.requestId).toBeUndefined();
 	});
 });
