@@ -392,6 +392,8 @@ export const MessageList = memo(function MessageList({
 		virtualDisabled: coarsePointer,
 		// 分页 prepend 的 settle 环自己负责锚点：那期间测量补偿让位，避免两个补偿者叠加。
 		suspendRef: anchorLockRef,
+		stickRef,
+		escapedRef,
 	});
 
 	const streamKeyTrackerRef = useRef<StreamKeyTracker>({

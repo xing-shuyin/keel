@@ -105,6 +105,10 @@ export const sessionFrames: FrameHandlerMap = {
 	},
 	snapshot: (ctx, msg) => {
 		const { chatApi, dispatch, lastDeltaSeqRef, pendingCwdRef, pendingNewChatPromoteRef, syncPendingQuestion } = ctx;
+		if (msg.cacheOnly) {
+			dispatch({ type: "snapshot", state: msg.state, cacheOnly: true });
+			return;
+		}
 		ctx.setSyncActiveId(msg.state.conversationId);
 		// 只作废**这条对话**的 seq 账：多对话并发时，B 的全量帧不该抹掉 A 的缺口检测。
 		lastDeltaSeqRef.current.delete(msg.state.conversationId);
@@ -127,6 +131,10 @@ export const sessionFrames: FrameHandlerMap = {
 	},
 	snapshot_delta: (ctx, msg) => {
 		const { chatApi, currentActiveId, dispatch, requestState, scheduleResync, syncPendingQuestion, wsRef } = ctx;
+		if (msg.cacheOnly) {
+			dispatch({ type: "snapshot_delta", msg, cacheOnly: true });
+			return;
+		}
 		const cur = chatApi.current.chat.state;
 		if (!cur) requestState(wsRef.current);
 		else if (cur.conversationId !== msg.conversationId || cur.rev !== msg.baseRev) {

@@ -210,7 +210,7 @@ export type ServerMessage =
 			type: "engines_status";
 			engines: EngineStatus[];
 	  }
-	| { type: "snapshot"; state: UiState }
+	| { type: "snapshot"; state: UiState; cacheOnly?: boolean }
 	| {
 			type: "snapshot_delta";
 			conversationId: string;
@@ -218,6 +218,8 @@ export type ServerMessage =
 			baseRev: number;
 			appended: UiMessage[];
 			state: Omit<UiState, "messages" | "rev"> & { rev: number };
+			/** 后台会话更新：只刷新前端缓存，不切活动对话。 */
+			cacheOnly?: boolean;
 	  }
 	| {
 			type: "tool_delta";

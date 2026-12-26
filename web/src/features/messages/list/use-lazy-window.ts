@@ -54,6 +54,9 @@ export interface UseLazyWindowParams {
 	virtualDisabled?: boolean;
 	/** 滚动锚点被别处接管时置真（分页 prepend 的 settle 环）：那期间补偿归它。 */
 	suspendRef?: RefObject<boolean>;
+	/** 用户当前是否贴底；图片/工具块补高时持续贴底，不靠延时跳滚。 */
+	stickRef?: RefObject<boolean>;
+	escapedRef?: RefObject<boolean>;
 }
 
 /**
@@ -82,6 +85,8 @@ export function useLazyWindow({
 	active = true,
 	virtualDisabled = false,
 	suspendRef,
+	stickRef,
+	escapedRef,
 }: UseLazyWindowParams) {
 	const activeRef = useRef(active);
 	activeRef.current = active;
@@ -212,9 +217,10 @@ export function useLazyWindow({
 				top + h <= root.getBoundingClientRect().top + 1;
 			heightMetaRef.current.set(id, { h, len: fp });
 			heightsRef.current.set(id, h);
-			if (aboveAnchor) shiftScroll(h - base);
+			const keepBottom = root !== null && stickRef?.current === true && escapedRef?.current === false;
+			if (aboveAnchor || keepBottom) shiftScroll(h - base);
 		},
-		[boxTopOf, shiftScroll, scrollRef],
+		[boxTopOf, shiftScroll, scrollRef, stickRef, escapedRef],
 	);
 
 	const mountObserverRef = useRef<IntersectionObserver | null>(null);

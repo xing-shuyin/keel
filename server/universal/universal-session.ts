@@ -268,7 +268,7 @@ export class UniversalSession implements DispatchSession {
 	private readonly observers = new Set<(msg: ServerMessage | null) => void>();
 	/** 快照出帧：闸、合帧定时器与待发全量标记都在模块里，这里只注入会话状态与发送能力。 */
 	private readonly snapshotEmitter = new SnapshotEmitter({
-		currentState: () => this.nextSnapshotState(),
+		currentState: (id) => this.nextSnapshotState(id),
 		send: (msg) => this.send(msg),
 		sinks: () => this.sinks,
 		isDisposed: () => this.disposed,
@@ -807,8 +807,12 @@ export class UniversalSession implements DispatchSession {
 		}
 	}
 
-	flushSnapshot(forceFull = false): void {
-		this.snapshotEmitter.flushSnapshot(forceFull);
+	flushSnapshot(forceFull = false, conversationId?: string): void {
+		this.snapshotEmitter.flushSnapshot(
+			forceFull,
+			conversationId,
+			conversationId !== undefined && conversationId !== this.activeConvId,
+		);
 	}
 
 	/**
@@ -819,10 +823,13 @@ export class UniversalSession implements DispatchSession {
 		this.snapshotEmitter.respondWithSnapshot(send, options);
 	}
 
-	private nextSnapshotState(): UiState {
+	private nextSnapshotState(conversationId?: string): UiState {
 		this.rev++;
 		this.version++;
-		return this.buildSnapshotStateFor(this.activeConv, this.rev);
+		return this.buildSnapshotStateFor(
+			(conversationId && this.conversations.get(conversationId)) || this.activeConv,
+			this.rev,
+		);
 	}
 
 	/** 为任意一条本席位持有的对话构建快照（共享视图不要求它是宿主当前活动对话）。 */
@@ -1192,7 +1199,7 @@ export class UniversalSession implements DispatchSession {
 			queueWrite: (cwd, conv) => this.store.queueWrite(cwd, conv),
 			rememberMarkerOrigin: (id, origin) => this.markerOrigins.set(id, origin),
 			handleAssistantText: (id, text) => this.markerSvc.handleAssistantText(id, text),
-			flushSnapshot: () => this.flushSnapshot(),
+			flushSnapshotForConversation: (id) => this.flushSnapshot(false, id),
 			refreshSessions: () => this.refreshSessions(),
 			prompt: (text, attachments, queued, conv, mode, cid, ctrl) =>
 				this.prompt(text, attachments as any, queued as any, conv, mode, cid, ctrl, true),

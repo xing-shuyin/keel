@@ -46,7 +46,8 @@ export interface TurnFinalizeHost {
 	queueWrite(cwd: string, conv: UniversalConversation): void;
 	rememberMarkerOrigin(id: string, origin: { conv: UniversalConversation; cwd: string }): void;
 	handleAssistantText(conversationId: string, text: string): Promise<void> | void;
-	flushSnapshot(): void;
+	/** 某条会话收尾：活动会话走正常出帧，后台会话只刷新客户端缓存。 */
+	flushSnapshotForConversation(conversationId: string): void;
 	refreshSessions(): Promise<void> | void;
 	prompt(
 		text: string,
@@ -143,7 +144,7 @@ export function finalizeUniversalTurn(host: TurnFinalizeHost, turn: ActiveUniver
 		host.rememberMarkerOrigin(conv.id, { conv, cwd: turn.cwd });
 		void host.handleAssistantText(conv.id, finalText);
 	}
-	host.flushSnapshot();
+	host.flushSnapshotForConversation(conv.id);
 	void host.refreshSessions();
 
 	const next =
@@ -153,7 +154,7 @@ export function finalizeUniversalTurn(host: TurnFinalizeHost, turn: ActiveUniver
 				? turn.followUpQueue.shift()!
 				: undefined;
 	if (!host.isDisposed() && next) {
-		host.flushSnapshot();
+		host.flushSnapshotForConversation(conv.id);
 		void host.prompt(
 			next.text,
 			next.payloadAttachments ?? next.attachments,

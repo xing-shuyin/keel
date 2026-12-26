@@ -21,7 +21,7 @@ export const SNAPSHOT_INTERVAL_MS = 60;
  */
 export interface SnapshotEmitterHost {
 	/** 当前会话状态（快照基线）：每帧现算，rev / version 的递增等副作用留在组合根。 */
-	currentState: () => UiState;
+	currentState: (conversationId?: string) => UiState;
 	/** 扇出发送（与 `UniversalSession.send` 同源）：非快照帧仍从组合根走这里。 */
 	send: (msg: ServerMessage) => void;
 	/** 已挂载的 sink，按挂载顺序（attach / detach 后取 live 集合）。 */
@@ -62,10 +62,17 @@ export class SnapshotEmitter {
 		this.timer = timer;
 	}
 
-	/** 立即出帧：`forceFull` 跳过增量判定（全量重发）。销毁后直接返回。 */
-	flushSnapshot(forceFull = false): void {
+	/** 后台会话的最终状态：只刷新客户端缓存，不改变活动会话。 */
+	flushCacheSnapshot(state: UiState): void {
 		if (this.host.isDisposed()) return;
-		this.pushSnapshot(this.host.currentState(), forceFull);
+		this.pushSnapshot(state, false, true);
+		this.host.onFlushed?.();
+	}
+
+	/** 立即出帧：`forceFull` 跳过增量判定（全量重发）。销毁后直接返回。 */
+	flushSnapshot(forceFull = false, conversationId?: string, cacheOnly = false): void {
+		if (this.host.isDisposed()) return;
+		this.pushSnapshot(this.host.currentState(conversationId), forceFull, cacheOnly);
 		this.host.onFlushed?.();
 	}
 
@@ -83,8 +90,8 @@ export class SnapshotEmitter {
 	}
 
 	/** 出帧：全量 / 增量的判定与拼帧都在闸里，这里只报「这一帧是什么内容」。 */
-	pushSnapshot(state: UiState, forceFull: boolean): void {
-		this.snapshots.push(snapshotProductOf(state), { force: forceFull });
+	pushSnapshot(state: UiState, forceFull: boolean, cacheOnly = false): void {
+		this.snapshots.push(snapshotProductOf(state), { force: forceFull, cacheOnly });
 	}
 
 	/** 排一帧：窗口内首次调用起定时器，后续调用只做合并（force 累积升级为全量）。 */

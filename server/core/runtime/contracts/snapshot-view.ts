@@ -40,6 +40,8 @@ export interface SnapshotDeliveryOptions {
 	force?: boolean;
 	since?: number;
 	sink?: SnapshotSinkHandle;
+	/** 后台会话更新：复用该会话基线，但不改变 sink 的活动会话指针。 */
+	cacheOnly?: boolean;
 }
 
 /** 出帧时与「当前对话」无关的进程级信息。 */

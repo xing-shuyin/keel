@@ -387,6 +387,7 @@ export function assembleClient(ctx: ClientAssemblyContext): {
 				);
 				goalPort?.onTurnSettled?.(conversationId, outcome);
 				runtime.pushConversations();
+				runtime.flushSnapshotForConversation(conversationId);
 				const settledCwd = runtime.registry.get(conversationId)?.meta.cwd;
 				const frames = runtime.optionalFrames();
 				if (settledCwd && frames?.refreshSessionsFor) void frames.refreshSessionsFor(settledCwd);

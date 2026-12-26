@@ -33,7 +33,7 @@ export class SnapshotHost {
 	publish = (clientId: string, product: SnapshotProduct, options: SnapshotDeliveryOptions = {}): void => {
 		const sinks = this.setFor(clientId);
 		if (options.sink !== undefined && sinks.pushTo(options.sink, product, options) !== null) return;
-		sinks.push(product, { force: options.force });
+		sinks.push(product, { force: options.force, cacheOnly: options.cacheOnly });
 		this.forwardShared(clientId, product, { force: options.force });
 	};
 

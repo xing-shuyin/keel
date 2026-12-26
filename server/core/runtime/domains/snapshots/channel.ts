@@ -40,8 +40,12 @@ interface SnapshotBaseline {
 }
 
 /** 全量帧：内容两半拼回一个 `UiState`。**帧形状只在这一处拼**。 */
-export function fullSnapshotFrame(product: SnapshotProduct): ServerMessage {
-	return { type: "snapshot", state: { ...product.light, messages: product.messages } };
+export function fullSnapshotFrame(product: SnapshotProduct, cacheOnly = false): ServerMessage {
+	return {
+		type: "snapshot",
+		state: { ...product.light, messages: product.messages },
+		...(cacheOnly ? { cacheOnly: true } : {}),
+	};
 }
 
 function isPrefix(shorter: readonly string[], longer: readonly string[]): boolean {
@@ -68,6 +72,11 @@ export class SnapshotChannel {
 	 */
 	push(product: SnapshotProduct, deliver: SnapshotDeliver, options: SnapshotDeliveryOptions = {}): SnapshotFrameKind {
 		const prev = this.baseline;
+		// 后台会话只更新前端缓存：没有同会话基线时直接发全量 cache-only 帧，绝不改写当前活动基线。
+		if (options.cacheOnly && (!prev || prev.conversationId !== product.conversationId)) {
+			const outcome = deliver(fullSnapshotFrame(product, true));
+			return outcome === false ? "dropped" : "full";
+		}
 		const sameConversation = Boolean(prev && prev.conversationId === product.conversationId);
 		const unchanged = Boolean(
 			prev && sameConversation && prev.contentKey === product.contentKey && sameIdSequence(prev.ids, product.ids),
@@ -91,7 +100,7 @@ export class SnapshotChannel {
 
 		const message: ServerMessage =
 			plan.kind === "full"
-				? fullSnapshotFrame(product)
+				? fullSnapshotFrame(product, options.cacheOnly)
 				: {
 						type: "snapshot_delta",
 						conversationId: product.conversationId,
@@ -99,6 +108,7 @@ export class SnapshotChannel {
 						baseRev: (prev as SnapshotBaseline).rev,
 						appended: product.messages.slice((prev as SnapshotBaseline).ids.length),
 						state: product.light,
+						...(options.cacheOnly ? { cacheOnly: true } : {}),
 					};
 
 		const outcome = deliver(message);
@@ -150,7 +160,7 @@ export class SnapshotSinkSet {
 	constructor(private readonly sinks: () => Iterable<SnapshotSink>) {}
 
 	/** 给每个 sink 各出一帧：发不发、全量还是增量，全由闸判。 */
-	push(product: SnapshotProduct, options: { force?: boolean } = {}): void {
+	push(product: SnapshotProduct, options: { force?: boolean; cacheOnly?: boolean } = {}): void {
 		// 扇出期间 sink 可能卸掉（老 `emit` 的约定），先取快照。
 		// eslint-disable-next-line unicorn/no-useless-spread -- snapshot: handlers may unsubscribe mid-emit
 		for (const sink of [...this.sinks()]) {

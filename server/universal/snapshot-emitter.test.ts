@@ -73,6 +73,23 @@ describe("SnapshotEmitter", () => {
 		expect(received[0][1]).toMatchObject({ type: "snapshot" });
 	});
 
+	it("pushes background final states as cache-only full frames without touching active baseline", () => {
+		const { emitter, host, received, addSink } = setup();
+		addSink();
+		emitter.flushSnapshot();
+		const background = { ...state(2, [message("m2")]), conversationId: "conv-2" };
+		emitter.flushCacheSnapshot(background);
+		emitter.flushCacheSnapshot({ ...background, rev: 3, version: 3, messages: [message("m2"), message("m3")] });
+
+		expect(host.currentState).toHaveBeenCalledTimes(1);
+		expect(received[0][1]).toMatchObject({ type: "snapshot", cacheOnly: true, state: { conversationId: "conv-2" } });
+		expect(received[0][2]).toMatchObject({
+			type: "snapshot",
+			cacheOnly: true,
+			state: { conversationId: "conv-2", rev: 3 },
+		});
+	});
+
 	it("answers only the requesting sink with a delta after its baseline", () => {
 		const { emitter, received, addSink, setState } = setup();
 		const requested = addSink();

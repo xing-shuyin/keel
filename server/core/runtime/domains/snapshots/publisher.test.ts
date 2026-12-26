@@ -3,7 +3,7 @@ import { SnapshotPublisher } from "./publisher.js";
 import { buildSnapshotProduct } from "./channel.js";
 import type { SnapshotProduct } from "../../contracts/snapshot-view.js";
 import type { TransportPort, ClockPort } from "../../contracts/ports.js";
-import type { ServerMessage } from "../../../../../shared/protocol.js";
+import type { ServerMessage, UiState } from "../../../../../shared/protocol.js";
 
 function productOf(conversationId: string, rev: number, text = "x"): SnapshotProduct {
 	return buildSnapshotProduct(
@@ -106,5 +106,42 @@ describe("SnapshotPublisher · 切对话同步", () => {
 		expect(frame.type).toBe("snapshot");
 		expect(frame.state.conversationId).toBe("b");
 		expect(ctx.publisher.conversationId).toBe("b");
+	});
+});
+
+describe("SnapshotPublisher · 后台状态发布", () => {
+	it("分配正常 rev 并发 cache-only 帧，不改变活动会话目标", () => {
+		const sent: ServerMessage[] = [];
+		const transport: TransportPort = {
+			send: (msg) => sent.push(msg),
+			isClosed: () => false,
+		};
+		const publisher = new SnapshotPublisher({
+			transport,
+			clock: { now: () => 0, after: () => () => {} },
+			build: {
+				product: () => {
+					throw new Error("active builder must not run");
+				},
+			},
+		});
+		const state = {
+			conversationId: "background",
+			sessionId: "background",
+			rev: 0,
+			version: 1,
+			messages: [{ id: "m1", role: "user", content: [{ type: "text", text: "m1" }] }],
+			streamingMessage: null,
+			isStreaming: false,
+			queue: { steering: [], followUp: [] },
+		} as unknown as UiState;
+
+		expect(publisher.publishState(state, { cacheOnly: true })).toEqual({ rev: 1 });
+		expect(sent[0]).toMatchObject({
+			type: "snapshot",
+			cacheOnly: true,
+			state: { conversationId: "background", rev: 1 },
+		});
+		expect(publisher.conversationId).toBe("");
 	});
 });

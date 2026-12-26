@@ -418,8 +418,8 @@ export interface WorkspaceTransitionState {
 
 export type Action =
 	| { type: "status"; status: ConnStatus }
-	| { type: "snapshot"; state: UiState }
-	| { type: "snapshot_delta"; msg: Extract<ServerMessage, { type: "snapshot_delta" }> }
+	| { type: "snapshot"; state: UiState; cacheOnly?: boolean }
+	| { type: "snapshot_delta"; msg: Extract<ServerMessage, { type: "snapshot_delta" }>; cacheOnly?: boolean }
 	| { type: "earlier_messages"; msg: Extract<ServerMessage, { type: "earlier_messages" }> }
 	| { type: "protocol_mismatch" }
 	| { type: "tool_delta"; toolCallId: string; toolName: string; delta: string; mode?: "append" | "replace" }

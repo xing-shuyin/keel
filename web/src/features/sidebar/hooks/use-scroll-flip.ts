@@ -4,11 +4,31 @@ import { useLayoutEffect, useRef, type RefObject } from "react";
 export function useScrollFlip(projectScrollRef: RefObject<HTMLDivElement | null>, ready = true) {
 	const sessionPositionsRef = useRef<Map<string, { top: number; isRunning: boolean }>>(new Map());
 	const hydratedRef = useRef(false);
+	const scrollTopRef = useRef(0);
+
+	useLayoutEffect(() => {
+		const container = projectScrollRef.current;
+		if (!container) return;
+		const onScroll = () => {
+			scrollTopRef.current = container.scrollTop;
+		};
+		const rememberScrollBeforeAction = () => {
+			scrollTopRef.current = container.scrollTop;
+		};
+		container.addEventListener("scroll", onScroll, { passive: true });
+		container.addEventListener("click", rememberScrollBeforeAction, true);
+		return () => {
+			container.removeEventListener("scroll", onScroll);
+			container.removeEventListener("click", rememberScrollBeforeAction, true);
+		};
+	});
 
 	// 无依赖数组是故意的：这就是 FLIP 的「每帧量一次基线」。
 	useLayoutEffect(() => {
 		const container = projectScrollRef.current;
 		if (!container) return;
+		const preserveScroll = ready && hydratedRef.current;
+		const previousScrollTop = scrollTopRef.current;
 
 		const rows = container.querySelectorAll<HTMLElement>(".lp-row[data-session-key]");
 		const currentPositions = new Map<string, { top: number; isRunning: boolean; el: HTMLElement }>();
@@ -35,6 +55,7 @@ export function useScrollFlip(projectScrollRef: RefObject<HTMLDivElement | null>
 				nextMap.set(key, { top: val.top, isRunning: val.isRunning });
 			}
 			sessionPositionsRef.current = nextMap;
+			scrollTopRef.current = container.scrollTop;
 			return;
 		}
 
@@ -124,6 +145,9 @@ export function useScrollFlip(projectScrollRef: RefObject<HTMLDivElement | null>
 				}
 			}
 		}
+
+		if (preserveScroll) container.scrollTop = previousScrollTop;
+		scrollTopRef.current = container.scrollTop;
 
 		const nextMap = new Map<string, { top: number; isRunning: boolean }>();
 		for (const [key, val] of currentPositions.entries()) {

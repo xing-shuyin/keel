@@ -137,17 +137,28 @@ export function reduceSnapshots(state: ChatState, action: Action): ChatState | u
 		case "engines_status":
 			return { ...state, engines: action.engines };
 		case "snapshot": {
+			const incoming = action.state;
+			// 后台完成帧只更新已存在的缓存，不改变当前对话，也不刷新 LRU 顺序。
+			if (action.cacheOnly && state.state?.conversationId !== incoming.conversationId) {
+				const cached = state.cachedStates?.[incoming.conversationId];
+				if (!cached || incoming.rev < cached.rev) return state;
+				const merged = mergePreservedEarlierWindow(cached, incoming);
+				return {
+					...state,
+					cachedStates: { ...state.cachedStates, [incoming.conversationId]: merged },
+				};
+			}
 			// `transition.target` 若为目标 sessionKey.id，则允许其快照落地（即使它与 conversationId 不同）。
 			const targetMatchesKey = Boolean(
 				state.transition?.target &&
-				action.state.sessionKey &&
-				normNav(state.transition.target) === normNav(action.state.sessionKey.id),
+				incoming.sessionKey &&
+				normNav(state.transition.target) === normNav(incoming.sessionKey.id),
 			);
 			if (
 				!targetMatchesKey &&
-				!snapshotMatchesPendingNav(state.transition, action.state, state.state?.conversationId)
+				!snapshotMatchesPendingNav(state.transition, incoming, state.state?.conversationId)
 			) {
-				const cached = upsertCachedState(state.cachedStates, state.cachedStateOrder, action.state);
+				const cached = upsertCachedState(state.cachedStates, state.cachedStateOrder, incoming);
 				return { ...state, ...cached };
 			}
 			const prevConvId = state.state?.conversationId;
@@ -248,6 +259,20 @@ export function reduceSnapshots(state: ChatState, action: Action): ChatState | u
 		case "snapshot_delta": {
 			const ui = state.state;
 			const d = action.msg;
+			// 后台完成帧接着缓存基线追加；当前会话已经切过去时走下面的正常路径。
+			if (action.cacheOnly && ui?.conversationId !== d.conversationId) {
+				const cached = state.cachedStates?.[d.conversationId];
+				if (!cached || cached.rev !== d.baseRev) return state;
+				const merged: UiState = {
+					...cached,
+					...d.state,
+					messages: d.appended.length > 0 ? [...cached.messages, ...d.appended] : cached.messages,
+				};
+				return {
+					...state,
+					cachedStates: { ...state.cachedStates, [d.conversationId]: merged },
+				};
+			}
 			if (!ui || ui.conversationId !== d.conversationId || ui.rev !== d.baseRev) return state;
 			const rawMerged: UiState = {
 				...ui,

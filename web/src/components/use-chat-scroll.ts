@@ -156,10 +156,9 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		escapedRef.current = false;
 		setStickBottom(true);
 		pinToBottom();
+		// 只补一次布局帧；后续图片/工具块补高由 useLazyWindow 的高度入口持续贴底，
+		// 不再按 120/300/600ms 多次跳滚，避免用户看到“闪几下”。
 		requestAnimationFrame(() => requestAnimationFrame(pinToBottom));
-		scrollTimersRef.current.push(setTimeout(pinToBottom, 120));
-		scrollTimersRef.current.push(setTimeout(pinToBottom, 300));
-		scrollTimersRef.current.push(setTimeout(pinToBottom, 600));
 	}, [pinToBottom, clearScrollTimers, scrollRef]);
 
 	const hasEarlierRef = useRef(hasEarlier);

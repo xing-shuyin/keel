@@ -8,10 +8,11 @@
  * 共用基线 → 落后的一方必然 `baseRev` 失配 → 连发全量；而且引擎手里没有「这一帧到底送出去没有」
  * 的回执（`TransportPort.send` 的返回值），背压丢帧会被误记成已送达。
  */
+import type { ServerMessage, UiState } from "../../../../../shared/protocol.js";
 import type { TransportPort, ClockPort } from "../../contracts/ports.js";
 import type { SnapshotDeliveryOptions, SnapshotProduct } from "../../contracts/snapshot-view.js";
 import type { ConversationId } from "../../contracts/ids.js";
-import { fullSnapshotFrame } from "./channel.js";
+import { buildSnapshotProduct, fullSnapshotFrame } from "./channel.js";
 import { SNAPSHOT_INTERVAL_MS } from "./snapshot-plan.js";
 
 export interface SnapshotProductFrame {
@@ -39,6 +40,8 @@ export interface SnapshotEmitOptions {
 	since?: number;
 	/** 只给这一条连接出帧（`get_state` 是 per-connection 的）；缺省 = 扇出给这个客户端的所有 sink。 */
 	sink?: SnapshotDeliveryOptions["sink"];
+	/** 后台会话更新：只刷新客户端缓存，不改变活动会话。 */
+	cacheOnly?: boolean;
 }
 
 /** `flush()` 的结果：`null` = 已 dispose / 通道已关，未产出内容。 */
@@ -122,6 +125,28 @@ export class SnapshotPublisher {
 		return this.emit(options);
 	}
 
+	/**
+	 * 发布一条指定会话的完整状态：用于后台回合收尾。
+	 * 复用正常 rev 序列与出帧闸，但不会改动 publisher 的活动会话目标。
+	 */
+	publishState(
+		state: UiState,
+		options: Pick<SnapshotEmitOptions, "forceFull" | "cacheOnly"> = {},
+	): SnapshotPublishResult | null {
+		if (this.disposed || this.transport.isClosed()) return null;
+		const rev = ++this.revSeq;
+		this.lastRev = rev;
+		const { messages, ...light } = state;
+		const product = buildSnapshotProduct({ ...light, rev }, messages);
+		const delivery: SnapshotDeliveryOptions = {
+			...(options.forceFull === true ? { force: true } : {}),
+			...(options.cacheOnly === true ? { cacheOnly: true } : {}),
+		};
+		if (this.transport.publishSnapshot) this.transport.publishSnapshot(product, delivery);
+		else this.transport.send(fullSnapshotFrame(product, options.cacheOnly));
+		return { rev };
+	}
+
 	/** 强制全量出帧（忽略间隔与内容是否变化）。 */
 	forceFull(): SnapshotPublishResult | null {
 		return this.flush({ forceFull: true });
@@ -153,10 +178,11 @@ export class SnapshotPublisher {
 			...(forceFull ? { force: true } : {}),
 			...(options.since !== undefined ? { since: options.since } : {}),
 			...(options.sink !== undefined ? { sink: options.sink } : {}),
+			...(options.cacheOnly === true ? { cacheOnly: true } : {}),
 		};
 		if (this.transport.publishSnapshot) this.transport.publishSnapshot(product, delivery);
 		// 没有出帧闸的宿主（嵌入式 / 测试替身）：退化为整包，与改造前同口径。
-		else this.transport.send(fullSnapshotFrame(product));
+		else this.transport.send(fullSnapshotFrame(product, options.cacheOnly));
 		return { rev };
 	}
 

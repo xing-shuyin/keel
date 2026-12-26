@@ -447,6 +447,17 @@ export class ClientRuntime {
 		return buildSnapshotState(0, env, this.conversationView(conv));
 	}
 
+	/** 回合收尾按会话出帧：活动会话走正常快照，后台会话只刷新前端缓存。 */
+	flushSnapshotForConversation(conversationId: string): void {
+		if (this.disposed) return;
+		if (conversationId === this.activeConversationId()) {
+			this.publisher.flush();
+			return;
+		}
+		const state = this.snapshotStateFor(conversationId);
+		if (state) this.publisher.publishState(state, { cacheOnly: true });
+	}
+
 	/**
 	 * 快照里的对话面 = 域/宿主给的投影 + 内核自己就能答的三项：
 	 * `isEphemeral`（聚合根是唯一所有者）、`stats`（会话自己的统计）与 `plan`（计划缓存的投影）。
