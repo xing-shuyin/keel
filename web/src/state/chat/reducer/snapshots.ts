@@ -154,10 +154,7 @@ export function reduceSnapshots(state: ChatState, action: Action): ChatState | u
 				incoming.sessionKey &&
 				normNav(state.transition.target) === normNav(incoming.sessionKey.id),
 			);
-			if (
-				!targetMatchesKey &&
-				!snapshotMatchesPendingNav(state.transition, incoming, state.state?.conversationId)
-			) {
+			if (!targetMatchesKey && !snapshotMatchesPendingNav(state.transition, incoming, state.state?.conversationId)) {
 				const cached = upsertCachedState(state.cachedStates, state.cachedStateOrder, incoming);
 				return { ...state, ...cached };
 			}
