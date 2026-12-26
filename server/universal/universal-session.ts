@@ -1918,18 +1918,14 @@ export class UniversalSession implements DispatchSession {
 			isModelCompatible: (id) => this.isModelCompatible(id),
 			pickCompatibleFallbackModel: () => this.pickCompatibleFallbackModel(),
 			setModel: (id) => this.setModel(id),
-			setWorktreeInfo: (info) => {
-				this.worktreeInfo = info;
-			},
+			setWorktreeInfo: (info) => (this.worktreeInfo = info),
 			flushSnapshot: (forceFull) => this.flushSnapshot(forceFull),
 			getLang: () => this.lang,
 			emitNotice: (level, text, textEn) => this.emitNotice(level, text, textEn),
 			isHeldElsewhere: (convId) => this.elseWhereCheck?.(convId) === true,
 			resolveConversationAcrossProjects: (id) => this.resolveConversationAcrossProjects(id),
 			setCwd: (path) => this.setCwd(path),
-			emitConversations: () => {
-				this.emitConversations();
-			},
+			emitConversations: () => this.emitConversations(),
 			send: (msg) => this.send(msg),
 		};
 	}
