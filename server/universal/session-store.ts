@@ -3,6 +3,7 @@ import { join, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { writeJsonAtomic, writeJsonAtomicSync } from "../atomic-file.js";
 import { normalizePathKey } from "../client-state.js";
+import { lastUserMessageAt } from "../core/runtime/domains/history/edited-at.js";
 import type { UniversalConversation } from "./universal-types.js";
 
 interface CachedConversationFile {
@@ -31,6 +32,8 @@ export class UniversalSessionStore {
 	 * 返回给调用方的是一层外壳拷贝（`{ ...conv }`），缓存里的对象不被调用方改写。
 	 */
 	private readonly fileCache = new Map<string, CachedConversationFile>();
+	/** 子代理列表只缓存轻量元数据，绝不把完整 messages 留进内存。 */
+	private readonly metadataCache = new Map<string, CachedConversationFile>();
 
 	constructor(
 		dataDir: string,
@@ -126,13 +129,14 @@ export class UniversalSessionStore {
 	}
 
 	/**
-	 * 跨项目扫各 cwd 桶里的子会话（文件名 `subconv-*.json`）。
+	 * 跨项目扫各 cwd 桶里的子会话（只认 `subconv-*.json`）。
 	 * 跨引擎子代理的父在别的引擎（pi）里，cwd 又属于别的项目：本席位当前 cwd 的列表看不到它，
 	 * 左栏就会整条消失——这里把它们捞出来交给 `emitConversations` 露面。
+	 * 只解析并缓存列表元数据；完整会话等用户真正打开时才走 `loadConversation`。
 	 */
 	listSubagentConversationsAcrossProjects(): UniversalConversation[] {
 		if (!existsSync(this.baseDir)) return [];
-		const out: UniversalConversation[] = [];
+		const byId = new Map<string, UniversalConversation>();
 		try {
 			for (const entry of readdirSync(this.baseDir, { withFileTypes: true })) {
 				if (!entry.isDirectory()) continue;
@@ -143,14 +147,56 @@ export class UniversalSessionStore {
 				} catch {
 					continue;
 				}
-				for (const f of names) {
-					if (!f.startsWith("subconv-") || !f.endsWith(".json")) continue;
-					const d = this.readCached(join(dir, f));
-					if (d && d.id && d.isSubagent && d.subagentParentId) out.push({ ...d });
+				for (const file of names) {
+					if (!file.startsWith("subconv-") || !file.endsWith(".json")) continue;
+					const conv = this.readMetadata(join(dir, file));
+					if (!conv || !conv.isSubagent || !conv.subagentParentId) continue;
+					const prev = byId.get(conv.id);
+					if (!prev || (conv.updatedAt ?? 0) >= (prev.updatedAt ?? 0)) byId.set(conv.id, conv);
 				}
 			}
 		} catch {}
-		return out;
+		return Array.from(byId.values());
+	}
+
+	/** 列表专用：解析完整文件后立即丢弃 messages，只保留行投影需要的标量字段。 */
+	private readMetadata(file: string): UniversalConversation | undefined {
+		try {
+			const stat = statSync(file);
+			const cached = this.metadataCache.get(file);
+			if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) return { ...cached.conv };
+			const parsed = JSON.parse(readFileSync(file, "utf-8")) as Partial<UniversalConversation> | null;
+			if (!parsed || typeof parsed.id !== "string") return undefined;
+			const messages = Array.isArray(parsed.messages) ? parsed.messages : [];
+			let firstMessage = "";
+			for (const message of messages) {
+				if (message.role !== "user") continue;
+				for (const block of message.content) {
+					if (block.type === "text" && typeof (block as { text?: unknown }).text === "string") {
+						firstMessage = (block as { text: string }).text;
+						break;
+					}
+				}
+				if (firstMessage) break;
+			}
+			const { messages: _messages, ...scalar } = parsed;
+			const conv: UniversalConversation = {
+				...scalar,
+				id: parsed.id,
+				title: parsed.title ?? "",
+				createdAt: parsed.createdAt ?? 0,
+				updatedAt: parsed.updatedAt ?? 0,
+				messages: [],
+				messageCount: messages.length,
+				firstMessage,
+				editedAt: lastUserMessageAt(messages),
+			};
+			this.metadataCache.set(file, { mtimeMs: stat.mtimeMs, size: stat.size, conv });
+			return { ...conv };
+		} catch {
+			this.metadataCache.delete(file);
+			return undefined;
+		}
 	}
 	/**
 	 * 保存一条会话（真值）：返回的 promise 在文件真正落盘后 resolve，失败会 reject。
@@ -158,7 +204,8 @@ export class UniversalSessionStore {
 	 */
 	saveConversation(cwd: string, conv: UniversalConversation): Promise<void> {
 		const file = this.convPath(cwd, conv.id);
-		const data = { ...conv, cwd: conv.cwd ?? cwd, engine: this.engine };
+		const { messageCount: _messageCount, firstMessage: _firstMessage, editedAt: _editedAt, ...persistable } = conv;
+		const data = { ...persistable, cwd: conv.cwd ?? cwd, engine: this.engine };
 		return this.enqueueWrite(file, data).then(() => {
 			this.rememberSaved(file, data);
 		});
@@ -307,6 +354,7 @@ export class UniversalSessionStore {
 		const file = this.convPath(cwd, conv.id);
 		writeJsonAtomicSync(file, { ...conv, engine: this.engine });
 		this.fileCache.delete(file);
+		this.metadataCache.delete(file);
 	}
 
 	async deleteConversation(cwd: string, convId: string): Promise<void> {
@@ -319,6 +367,7 @@ export class UniversalSessionStore {
 			} catch {}
 		}
 		this.fileCache.delete(p);
+		this.metadataCache.delete(p);
 	}
 
 	async renameConversation(cwd: string, convId: string, title: string): Promise<void> {
@@ -376,6 +425,7 @@ export class UniversalSessionStore {
 			this.fileCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, conv: structuredClone(data) });
 		} catch {
 			this.fileCache.delete(file);
+			this.metadataCache.delete(file);
 		}
 	}
 
@@ -384,6 +434,9 @@ export class UniversalSessionStore {
 		const prefix = dir.endsWith(sep) ? dir : `${dir}${sep}`;
 		for (const key of this.fileCache.keys()) {
 			if (key.startsWith(prefix) && !present.has(key)) this.fileCache.delete(key);
+		}
+		for (const key of this.metadataCache.keys()) {
+			if (key.startsWith(prefix) && !present.has(key)) this.metadataCache.delete(key);
 		}
 	}
 }

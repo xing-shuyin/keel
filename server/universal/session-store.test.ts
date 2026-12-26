@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { UniversalSessionStore } from "./session-store.js";
+import { normalizePathKey } from "../client-state.js";
 import type { UniversalConversation } from "./universal-types.js";
 
 const tempDirs: string[] = [];
@@ -142,6 +143,32 @@ describe("UniversalSessionStore 读盘单入口（mtime 缓存）", () => {
 		).toEqual(["subconv-1", "uconv-x"]);
 		const subs = store.listSubagentConversationsAcrossProjects();
 		expect(subs.map((s) => s.id)).toEqual(["subconv-1"]);
+	});
+
+	it("跨项目子代理只缓存元数据，并按 id 去重保留最新版", () => {
+		const dir = makeTempDir();
+		const store = new UniversalSessionStore(dir, "codex");
+		const write = (cwd: string, id: string, updatedAt: number, over: Partial<UniversalConversation> = {}) => {
+			const bucket = bucketDirOf(dir, cwd, "codex");
+			mkdirSync(bucket, { recursive: true });
+			writeFileSync(join(bucket, `${id}.json`), JSON.stringify(conv(id, { cwd, updatedAt, ...over })));
+		};
+		write("/repo/a", "uconv-normal", 300);
+		write("/repo/a", "subconv-agent-123", 100, { isSubagent: true, subagentParentId: "c-1" });
+		write("/repo/b", "subconv-agent-123", 200, { isSubagent: true, subagentParentId: "c-1" });
+
+		const subs = store.listSubagentConversationsAcrossProjects();
+		expect(subs).toHaveLength(1);
+		expect(subs[0].cwd).toBe("/repo/b");
+		expect(subs[0].messageCount).toBe(1);
+		expect(subs[0].firstMessage).toBe("你好");
+		expect(subs[0].messages).toEqual([]);
+		const internals = store as unknown as {
+			fileCache: Map<string, unknown>;
+			metadataCache: Map<string, unknown>;
+		};
+		expect(internals.fileCache.size).toBe(0);
+		expect(internals.metadataCache.size).toBe(2);
 	});
 
 	it("遗留目录里的会话一次性导入，导入后列表可见", async () => {

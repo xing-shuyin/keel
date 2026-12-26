@@ -6,7 +6,7 @@
  */
 import type { ElsewhereRunning, EngineId, ServerMessage } from "../shared/protocol.js";
 import type { SessionActivity, SessionKey, SessionLineage, SessionRow } from "../shared/session.js";
-import { sameSessionKey, sessionKeyOf } from "../shared/session.js";
+import { sameSessionKey, sessionKeyId, sessionKeyOf } from "../shared/session.js";
 import { normalizePathKey } from "./client-state.js";
 import type { LineageIndex } from "./lineage.js";
 import type { ResidencyRegistry } from "./residency.js";
@@ -26,7 +26,7 @@ export interface SessionFrameInput {
 	activity?: (key: SessionKey) => SessionActivity | undefined;
 	/** 显示名解析（与既有 `resolveUniversalSessionDisplayName` 同口径）；缺省回落 `title`。 */
 	displayName?: (record: SessionRecord) => string | undefined;
-	/** 一帧最多带多少条非活动历史行（活动 / elsewhere 行豁免截断）；缺省 = 不截断。 */
+	/** 一帧最多带多少条顶层非活动历史行（活动行与子代理家族豁免截断）；缺省 = 不截断。 */
 	limit?: number;
 	/** 还有没发出来的行（被 `limit` 截过）：与旧 `sessions` 帧的 `hasMore` 同一口径。 */
 	hasMore?: boolean;
@@ -91,10 +91,12 @@ export function buildSessionRows(input: SessionFrameInput): SessionRow[] {
 	}
 
 	if (input.limit === undefined || input.limit < 0) return rows;
+	if (input.limit === 0) return [];
 	const windowed: SessionRow[] = [];
 	let kept = 0;
 	for (const row of rows) {
-		if (isActiveSessionRow(row)) {
+		// 分页只截顶层非活动会话：活动行与子代理家族不参与分页配额。
+		if (isActiveSessionRow(row) || row.lineage?.parent) {
 			windowed.push(row);
 		} else if (kept < input.limit) {
 			windowed.push(row);

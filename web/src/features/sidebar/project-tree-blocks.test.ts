@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SessionRow } from "../../types";
-import { sessionKeyOf } from "../../../../shared/session";
-import { buildProjectBlocks, buildProjectTreeModel, filterProjectTreeViews } from "./project-tree";
-import { splitSessionRows } from "./session-rows-split";
+import { sessionKeyId, sessionKeyOf } from "../../../../shared/session";
+import { buildProjectBlocks, filterProjectTreeViews } from "./project-tree";
 import type { ConvRowItem } from "../../conv-groups";
 
 const SCOPE = "all:/proj/alpha";
@@ -82,8 +81,101 @@ describe("buildProjectBlocks（一条会话一行）", () => {
 	it("父块折叠时整族隐藏", () => {
 		const parent = row("parent", { resident: true });
 		const child = row("child", { lineage: { parent: parent.key, depth: 1, childCount: 0 } });
-		const blocks = buildProjectBlocks([item(parent), item(child)], [], SCOPE, new Set([parent.key.id]));
+		const blocks = buildProjectBlocks([item(parent), item(child)], [], SCOPE, new Set([sessionKeyId(parent.key)]));
 		expect(blocks.map((b) => b.target.key.id)).toEqual(["parent"]);
+	});
+
+	it("驻留父行接入历史子代理块后恢复折叠徽标和完整计数", () => {
+		const parent = row("parent", {
+			resident: true,
+			lineage: { depth: 0, childCount: 2 },
+		});
+		const children = [
+			row("child-a", { lineage: { parent: parent.key, depth: 1, childCount: 0 } }),
+			row("child-b", { lineage: { parent: parent.key, depth: 1, childCount: 0 } }),
+		];
+		const blocks = buildProjectBlocks([item(parent)], children, SCOPE);
+		expect(blocks.map((b) => b.target.key.id)).toEqual(["parent", "child-a", "child-b"]);
+		const parentBlock = blocks[0];
+		if (parentBlock.kind !== "conversation") throw new Error("parent block missing");
+		expect(parentBlock.rows[0].hasKids).toBe(true);
+		expect(parentBlock.rows[0].descendantCount).toBe(2);
+
+		const collapsed = buildProjectBlocks([item(parent)], children, SCOPE, new Set([sessionKeyId(parent.key)]));
+		expect(collapsed.map((b) => b.target.key.id)).toEqual(["parent"]);
+	});
+
+	it("父帧未到时孤儿子代理不单独出现在会话列表", () => {
+		const orphan = row("subconv-x", {
+			key: sessionKeyOf("codex", "subconv-x"),
+			lineage: { parent: sessionKeyOf("pi", "parent-not-loaded"), depth: 1, childCount: 0 },
+		});
+		const blocks = buildProjectBlocks([item(orphan)], [], SCOPE);
+		expect(blocks).toEqual([]);
+	});
+
+	it("跨引擎子帧先到也会重新挂到后到的稳定父键下", () => {
+		const parent = row("parent-uuid", { key: sessionKeyOf("pi", "parent-uuid"), resident: true, handleId: "c-1" });
+		const child = row("subconv-x", {
+			key: sessionKeyOf("codex", "subconv-x"),
+			lineage: { parent: sessionKeyOf("pi", "parent-uuid"), depth: 1, childCount: 0 },
+		});
+		const blocks = buildProjectBlocks([item(child, 0), item(parent)], [], SCOPE);
+		expect(blocks.map((b) => b.target.key.id)).toEqual(["parent-uuid", "subconv-x"]);
+	});
+
+	it("驻留子代理会拉起被历史分页裁掉的父块，整族一起显示", () => {
+		const parent = row("parent", {
+			editedAt: 100,
+			lineage: { depth: 0, childCount: 2 },
+		});
+		const runningChild = row("running-child", {
+			resident: true,
+			editedAt: 900,
+			lineage: { parent: parent.key, depth: 1, childCount: 0 },
+		});
+		const historyChild = row("history-child", {
+			editedAt: 50,
+			lineage: { parent: parent.key, depth: 1, childCount: 0 },
+		});
+		const idle = [
+			...["h1", "h2", "h3", "h4", "h5"].map((id, i) => row(id, { editedAt: 5_000 - i * 100 })),
+			parent,
+			historyChild,
+		];
+		const orderedBlocks = buildProjectBlocks([item(runningChild)], idle, SCOPE);
+		const views = filterProjectTreeViews({
+			projectTreeModel: [
+				{
+					serverHasMore: false,
+					p: { path: "/proj/alpha", name: "alpha" } as any,
+					pNorm: "/proj/alpha",
+					active: true,
+					isCollapsed: false,
+					isLoadingSessions: false,
+					pRunningRows: [item(runningChild)],
+					idleSessions: idle,
+					orderedBlocks,
+					maxVisible: 5,
+					idleQuota: 4,
+					hasMore: true,
+					actuallyRunningCount: 0,
+					unreadCount: 0,
+				},
+			],
+			envFilter: "all",
+			filterText: "",
+			parseProjectEnv: (_path, name) => ({ isRemote: false, label: name }),
+			projectDisplayName: (p) => p.name ?? "",
+			renameOverrides: {},
+			displayName: (s) => s.displayName,
+		});
+		const ids = views[0]?.orderedBlocks.map((b) => b.target.key.id) ?? [];
+		expect(ids).toContain("running-child");
+		expect(ids).toContain("parent");
+		expect(ids).toContain("history-child");
+		expect(ids).not.toContain("h5");
+		expect(ids.indexOf("parent")).toBeLessThan(ids.indexOf("running-child"));
 	});
 
 	it("点开 1 条历史对话变成运行行时，总可见条数仍保持 maxVisible 不在底部多冒出第 6 条", () => {

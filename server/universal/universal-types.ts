@@ -33,6 +33,10 @@ export interface UniversalConversation {
 	turnTiming?: { startedAt: number; finishedAt?: number } | null;
 	updatedAt: number;
 	messages: UiMessage[];
+	/** 列表扫描时的轻量元数据：不加载 messages，也能保留行摘要/计数/排序。 */
+	messageCount?: number;
+	firstMessage?: string;
+	editedAt?: number;
 	pinned?: boolean;
 	isEphemeral?: boolean;
 	/** 计划模式开关（每对话一份；与 pi 的 chat-modes 同语义，由 `set_plan_mode` 拨）。 */

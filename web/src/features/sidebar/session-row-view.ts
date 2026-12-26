@@ -4,6 +4,7 @@
  * 为什么不直接写 `row.key.id` / `row.lineage?.parent?.id`：这些读法各有**约定**（地址缺省回落到
  * key.id、临时对话只认 `ephemeral` 而不是 `!persisted`…），散在 8 个文件里改一次就会漏一处。
  */
+import { sessionKeyId, type SessionKey } from "../../../../shared/session";
 import type { SessionRow } from "../../types";
 
 /** 行 id：会话 key 的 id（`handleId` 旁路已删，会话身份只有 `key`）。 */
@@ -45,14 +46,33 @@ export function rowChildCount(row: SessionRow): number {
 	return row.lineage?.childCount ?? 0;
 }
 
+/** 稳定家族身份：永远用完整 `SessionKey`，不随驻留句柄或地址变化。 */
+export function rowFamilyId(row: SessionRow): string {
+	return sessionKeyId(row.key);
+}
+
+export function rowParentKey(row: SessionRow): SessionKey | undefined {
+	return row.lineage?.parent;
+}
+
+export function rowParentFamilyId(row: SessionRow): string | undefined {
+	const parent = rowParentKey(row);
+	return parent ? sessionKeyId(parent) : undefined;
+}
+
 /** 用户显式开的临时对话（不落盘）；普通新对话尚未落盘时不是临时对话。 */
 export function rowIsEphemeral(row: SessionRow): boolean {
 	return row.ephemeral === true;
 }
 
 /** 一次性子代理（不落盘 + 有父）。 */
+export function rowIsEphemeralSubagent(row: SessionRow): boolean {
+	return rowIsEphemeral(row) && Boolean(row.lineage?.parent);
+}
+
+/** 子代理是否进侧栏，只看父子边，不看它是否已经加载。 */
 export function rowIsSubagent(row: SessionRow): boolean {
-	return !row.persisted && Boolean(row.lineage?.parent);
+	return Boolean(row.lineage?.parent);
 }
 
 /** 持久子会话（落盘 + 有父）。 */
@@ -71,6 +91,7 @@ type Badges = NonNullable<SessionRow["badges"]>;
 
 export interface SessionRowView {
 	id: string;
+	familyId: string;
 	sessionId: string;
 	address: string;
 	project: string;
@@ -95,6 +116,7 @@ export interface SessionRowView {
 	isEphemeral: boolean;
 	subagentChild: boolean;
 	parentId?: string;
+	parentFamilyId?: string;
 	depth: number;
 	childCount: number;
 	error?: string;
@@ -114,6 +136,7 @@ export function rowView(row: SessionRow): SessionRowView {
 	const badges = row.badges;
 	return {
 		id: rowId(row),
+		familyId: rowFamilyId(row),
 		sessionId: row.key.id,
 		address: rowAddress(row),
 		project: row.project,
@@ -138,6 +161,7 @@ export function rowView(row: SessionRow): SessionRowView {
 		isEphemeral: rowIsEphemeral(row),
 		subagentChild: rowIsSubagentChild(row),
 		...(rowParentId(row) ? { parentId: rowParentId(row) } : {}),
+		...(rowParentFamilyId(row) ? { parentFamilyId: rowParentFamilyId(row) } : {}),
 		depth: rowDepth(row),
 		childCount: rowChildCount(row),
 		...(badges?.error ? { error: badges.error } : {}),

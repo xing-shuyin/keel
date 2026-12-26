@@ -33,6 +33,7 @@ import { piSessionIdFromFile } from "./core/runtime/app/session-rows.js";
 import { scanSessionListInfo } from "./core/runtime/session-list-scan.js";
 import { isInsideSessionsDir, piSessionsRoot } from "./core/runtime/session-search.js";
 import { SessionIndex, type SessionRecord, type SessionSource } from "./session-index.js";
+import { LineageIndex } from "./lineage.js";
 import {
 	crossProjectSubagentConversations,
 	hasUniversalHistoryRow,
@@ -222,7 +223,7 @@ export class SessionDirectory {
 				);
 				for (const conv of extras) {
 					if (hasUniversalHistoryRow(conv)) {
-						records.push(universalConversationRecord(engine, cwd, conv, true, cwd));
+						records.push(universalConversationRecord(engine, cwd, conv, true, cwd, "pi"));
 					}
 				}
 			} catch {}
@@ -590,27 +591,26 @@ export class SessionFrameView {
 			for (const row of stored.rows) byId.set(sessionKeyId(row.key), row);
 		}
 		const merged = Array.from(byId.values());
-		// 子代理行只归父行所在项目：通用引擎席位给每个项目出帧时会把跨引擎子代理全量塞进来
-		// （父在 pi 会话里）。行自带归属工作目录时按它是否属于本项目判断（跨项目子代理的 cwd 是子目录/别的项目），
-		// 不因父行暂不在本页（hasMore / 未驻留）而误杀本项目自己的子代理。
+		// 子代理行只归父行所在项目：通用引擎席位给每个项目出帧时会把跨引擎子代理全量塞进来。
+		// 父行暂不在本页时，按行自身项目兜底，避免误杀本项目自己的子代理。
 		const present = new Set<string>();
 		const requestedKey = normalizePathKey(project);
 		for (const r of merged) {
 			present.add(r.key.id.trim().toLowerCase());
 		}
-		const kept = merged.filter((r) => {
-			const pid = r.lineage?.parent?.id;
-			if (!pid || present.has(pid.trim().toLowerCase())) return true;
-			if (r.project) return normalizePathKey(r.project) === requestedKey;
+		const kept = merged.filter((row) => {
+			const parentId = row.lineage?.parent?.id;
+			if (!parentId || present.has(parentId.trim().toLowerCase())) return true;
+			if (row.project) return normalizePathKey(row.project) === requestedKey;
 			return true;
 		});
 		// 跨引擎子代理计数：各引擎自己的 lineage 只数本引擎子行，这里按父 id 重算（取较大值）。
 		const childCounts = new Map<string, number>();
-		for (const r of kept) {
-			const pid = r.lineage?.parent?.id;
-			if (!pid) continue;
-			const k = pid.trim().toLowerCase();
-			childCounts.set(k, (childCounts.get(k) ?? 0) + 1);
+		for (const row of kept) {
+			const parentId = row.lineage?.parent?.id;
+			if (!parentId) continue;
+			const key = parentId.trim().toLowerCase();
+			childCounts.set(key, (childCounts.get(key) ?? 0) + 1);
 		}
 		const rows = kept
 			.map((r) => {
@@ -626,6 +626,24 @@ export class SessionFrameView {
 				if (ta !== tb) return tb - ta;
 				return sessionKeyId(a.key).localeCompare(sessionKeyId(b.key));
 			});
+		// 保留稳定父子边与深度；计数不降低引擎或上面合并得到的值。
+		const lineage = new LineageIndex();
+		for (const row of rows) {
+			if (row.lineage?.parent) lineage.setEdge(row.key, row.lineage.parent, row.lineage.depth);
+		}
+		for (const row of rows) {
+			const parent = lineage.parentOf(row.key);
+			const childCount = Math.max(row.lineage?.childCount ?? 0, lineage.childCount(row.key));
+			if (parent || childCount > 0) {
+				row.lineage = {
+					...(parent ? { parent } : {}),
+					depth: lineage.depthOf(row.key),
+					childCount,
+				};
+			} else {
+				delete row.lineage;
+			}
+		}
 		return { project: resolvedProject, rows, ...(hasMore ? { hasMore: true } : {}) };
 	}
 

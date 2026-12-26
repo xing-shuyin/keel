@@ -1,6 +1,6 @@
 import { normalizeSessionPathKey } from "./path-key";
 import type { SessionRow } from "./types";
-import { rowId, rowLookupByIds, rowParentId } from "./features/sidebar/session-row-view";
+import { rowFamilyId, rowId, rowParentFamilyId } from "./features/sidebar/session-row-view";
 
 interface ConvGroup {
 	cwd: string;
@@ -9,7 +9,7 @@ interface ConvGroup {
 }
 
 export function groupConversations(list: SessionRow[], currentCwd: string, activeConversationId: string): ConvGroup[] {
-	const byId = rowLookupByIds(list);
+	const byFamilyId = new Map(list.map((c) => [rowFamilyId(c), c]));
 	const resolvedCwds = new Map<string, string>();
 	const groupCwdOf = (c: SessionRow): string => {
 		const path: SessionRow[] = [];
@@ -17,29 +17,30 @@ export function groupConversations(list: SessionRow[], currentCwd: string, activ
 		let current = c;
 		let groupCwd: string;
 		for (;;) {
-			const cached = resolvedCwds.get(rowId(current));
+			const familyId = rowFamilyId(current);
+			const cached = resolvedCwds.get(familyId);
 			if (cached !== undefined) {
 				groupCwd = cached;
 				break;
 			}
-			const cycleStart = positions.get(rowId(current));
+			const cycleStart = positions.get(familyId);
 			if (cycleStart !== undefined) {
 				const cycle = path.slice(cycleStart);
-				const anchor = cycle.reduce((a, b) => (rowId(a) < rowId(b) ? a : b));
+				const anchor = cycle.reduce((a, b) => (rowFamilyId(a) < rowFamilyId(b) ? a : b));
 				groupCwd = anchor.project;
 				break;
 			}
-			positions.set(rowId(current), path.length);
+			positions.set(familyId, path.length);
 			path.push(current);
-			const parentId = rowParentId(current);
-			const parent = parentId ? byId.get(parentId) : undefined;
+			const parentFamilyId = rowParentFamilyId(current);
+			const parent = parentFamilyId ? byFamilyId.get(parentFamilyId) : undefined;
 			if (!parent) {
 				groupCwd = current.project;
 				break;
 			}
 			current = parent;
 		}
-		for (const ancestor of path) resolvedCwds.set(rowId(ancestor), groupCwd);
+		for (const ancestor of path) resolvedCwds.set(rowFamilyId(ancestor), groupCwd);
 		return groupCwd;
 	};
 	const activeConv = list.find((c) => rowId(c) === activeConversationId);
@@ -51,11 +52,8 @@ export function groupConversations(list: SessionRow[], currentCwd: string, activ
 		const groupCwd = groupCwdOf(c);
 		const key = normalizeSessionPathKey(groupCwd) || groupCwd;
 		const existing = byCwd.get(key);
-		if (existing) {
-			existing.convs.push(c);
-		} else {
-			byCwd.set(key, { cwd: groupCwd, convs: [c] });
-		}
+		if (existing) existing.convs.push(c);
+		else byCwd.set(key, { cwd: groupCwd, convs: [c] });
 	}
 	const groups: ConvGroup[] = [...byCwd.entries()].map(([key, { cwd, convs }]) => ({
 		cwd,
@@ -85,18 +83,16 @@ export interface ConvRowItem {
 }
 
 export function buildConversationRows(convs: SessionRow[], collapsedParentIds: Set<string> = new Set()): ConvRowItem[] {
-	const byId = rowLookupByIds(convs);
+	const byFamilyId = new Map(convs.map((x) => [rowFamilyId(x), x]));
 	const kids = new Map<string, SessionRow[]>();
 	const roots: SessionRow[] = [];
 
 	for (const x of convs) {
-		const pid = rowParentId(x);
-		const parent = pid ? byId.get(pid) : undefined;
-		if (parent && rowId(parent) !== rowId(x)) {
-			const pk = rowId(parent);
-			const arr = kids.get(pk) ?? [];
+		const parentFamilyId = rowParentFamilyId(x);
+		if (parentFamilyId && byFamilyId.has(parentFamilyId)) {
+			const arr = kids.get(parentFamilyId) ?? [];
 			arr.push(x);
-			kids.set(pk, arr);
+			kids.set(parentFamilyId, arr);
 		} else {
 			roots.push(x);
 		}
@@ -108,10 +104,11 @@ export function buildConversationRows(convs: SessionRow[], collapsedParentIds: S
 		const visited = new Set<string>();
 		while (queue.length > 0) {
 			const item = queue.shift()!;
-			if (visited.has(rowId(item))) continue;
-			visited.add(rowId(item));
+			const familyId = rowFamilyId(item);
+			if (visited.has(familyId)) continue;
+			visited.add(familyId);
 			res.push(item);
-			const sub = kids.get(rowId(item));
+			const sub = kids.get(familyId);
 			if (sub) queue.push(...sub);
 		}
 		return res;
@@ -122,15 +119,16 @@ export function buildConversationRows(convs: SessionRow[], collapsedParentIds: S
 	const hidden = new Set<string>();
 
 	const append = (c: SessionRow, depth: number) => {
-		const id = rowId(c);
-		if (seen.has(id) || hidden.has(id)) return;
-		seen.add(id);
+		const familyId = rowFamilyId(c);
+		if (seen.has(familyId) || hidden.has(familyId)) return;
+		seen.add(familyId);
 
-		const myKids = kids.get(id) ?? [];
-		// 子行可能不在当前行集里（历史子行没驻留，或跨引擎子行），此时 `lineage.childCount` 是唯一事实。
-		const lineageKids = c.lineage?.childCount ?? 0;
-		const hasKids = myKids.length > 0 || lineageKids > 0;
-		const isCollapsed = hasKids && collapsedParentIds.has(id);
+		const myKids = kids.get(familyId) ?? [];
+		const serverChildCount = c.lineage?.childCount ?? 0;
+		const hasKids = myKids.length > 0 || serverChildCount > 0;
+		const isCollapsed =
+			hasKids &&
+			(collapsedParentIds.has(familyId) || collapsedParentIds.has(rowId(c)) || collapsedParentIds.has(c.key.id));
 
 		let descendantCount = 0;
 		let hasStreaming = false;
@@ -138,16 +136,14 @@ export function buildConversationRows(convs: SessionRow[], collapsedParentIds: S
 		let hasQuestion = false;
 
 		if (hasKids) {
-			const descendants = getDescendants(id);
-			descendantCount = descendants.length;
+			const descendants = getDescendants(familyId);
+			descendantCount = Math.max(descendants.length, serverChildCount);
 			hasStreaming = descendants.some((d) => d.activity.streaming === true);
 			hasError = descendants.some((d) => Boolean(d.badges?.error));
 			hasQuestion = descendants.some((d) => d.activity.question !== undefined);
 
 			if (isCollapsed) {
-				for (const d of descendants) {
-					hidden.add(rowId(d));
-				}
+				for (const d of descendants) hidden.add(rowFamilyId(d));
 			}
 		}
 
@@ -156,7 +152,7 @@ export function buildConversationRows(convs: SessionRow[], collapsedParentIds: S
 			depth,
 			hasKids,
 			isCollapsed,
-			descendantCount: Math.max(descendantCount, lineageKids),
+			descendantCount,
 			hasStreaming,
 			hasError,
 			hasQuestion,

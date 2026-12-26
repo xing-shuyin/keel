@@ -283,6 +283,22 @@ describe("SessionFrameView · 会话行（session_rows 跨引擎聚合）", () =
 		expect(view.mergedSessionRows("/repo/app")?.hasMore).toBeUndefined();
 	});
 
+	it("跨引擎合并后重建全局血缘：pi 父行能统计 codex 子代理", () => {
+		const view = new SessionFrameView(["pi", "codex"]);
+		const parent = row("pi", "parent-uuid", { resident: true, handleId: "c-1" });
+		const child = row("codex", "subconv-x", {
+			lineage: { parent: { engine: "pi", id: "parent-uuid" }, depth: 1, childCount: 0 },
+		});
+		view.recordSessionRows("pi", "/repo/app", [parent]);
+		view.recordSessionRows("codex", "/repo/app", [child]);
+		const merged = view.mergedSessionRows("/repo/app");
+		expect(merged?.rows.find((r) => r.key.engine === "pi" && r.key.id === "parent-uuid")?.lineage?.childCount).toBe(1);
+		expect(merged?.rows.find((r) => r.key.engine === "codex")?.lineage?.parent).toEqual({
+			engine: "pi",
+			id: "parent-uuid",
+		});
+	});
+
 	it("projectKeys：按归一化项目键返回已知项目（引擎切换 / CLI overlay 切换重发行帧用）", () => {
 		const view = new SessionFrameView(["pi", "claude"]);
 		view.recordSessionRows("pi", "/repo/app", [row("pi", "p1")]);

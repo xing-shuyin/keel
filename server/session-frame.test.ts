@@ -86,6 +86,37 @@ describe("SessionFrame（合成 SessionRow）", () => {
 		expect(rows[1].persisted).toBe(false);
 	});
 
+	it("分页截断时仍带齐已入帧父行的整族子代理", () => {
+		const child = rec("child", { parent: A, depth: 1, modified: 900 });
+		const rows = buildSessionRows({
+			project: PROJECT,
+			index: indexOf([rec("conv-a"), rec("other", { modified: 950 }), child]),
+			residency: new ResidencyRegistry(),
+			limit: 1,
+		});
+		expect(rows.map((r) => r.key.id)).toEqual(["conv-a", "child"]);
+	});
+
+	it("父行尚未入帧时，子代理也不会被分页配额切掉", () => {
+		const rows = buildSessionRows({
+			project: PROJECT,
+			index: indexOf([rec("other", { modified: 1_100 }), rec("child", { parent: A, depth: 1, modified: 900 })]),
+			residency: new ResidencyRegistry(),
+			limit: 1,
+		});
+		expect(rows.map((r) => r.key.id)).toEqual(["other", "child"]);
+	});
+
+	it("limit=0 仍返回空帧", () => {
+		const rows = buildSessionRows({
+			project: PROJECT,
+			index: indexOf([rec("child", { parent: A, depth: 1 })]),
+			residency: new ResidencyRegistry(),
+			limit: 0,
+		});
+		expect(rows).toEqual([]);
+	});
+
 	it("emitSessionFrame 发 session_rows", () => {
 		const sent: ServerMessage[] = [];
 		emitSessionFrame(

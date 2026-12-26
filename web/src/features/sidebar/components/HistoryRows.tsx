@@ -235,8 +235,8 @@ export function HistorySessionRow({
 							{subagentTotal > 0 && (
 								<SubagentTreeBadge
 									count={subagentTotal}
-									isCollapsed={collapsedSubagents.has(v.sessionId)}
-									onToggle={() => toggleSubagents(v.sessionId)}
+									isCollapsed={collapsedSubagents.has(v.familyId)}
+									onToggle={() => toggleSubagents(v.familyId)}
 								/>
 							)}
 							<RowStatusIndicator kind={statusKind} time={v.modified} title={statusTitle} />

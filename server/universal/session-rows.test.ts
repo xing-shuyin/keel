@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ServerMessage } from "../../shared/protocol.js";
-import { normalizePathKey } from "../core/runtime/projects-schema.js";
+import { normalizePathKey } from "../client-state.js";
 import { emitUniversalShadowSessionRows } from "./session-rows.js";
 import type { SessionListHost } from "./session-list.js";
 import type { UniversalConversation } from "./universal-types.js";
@@ -84,14 +84,14 @@ describe("通用引擎影子会话行（P1b-1 常发）", () => {
 
 	it("父子边与 childCount 来自 subagentParentId", () => {
 		const { host, sent } = hostOf({
-			disk: [conv("parent"), conv("child", { subagentParentId: "parent" })],
+			disk: [conv("uconv-parent"), conv("child", { subagentParentId: "uconv-parent" })],
 			memory: [],
 		});
 		emitUniversalShadowSessionRows(host, "codex");
 		const rows = rowsOf(sent).rows;
-		const parent = rows.find((r) => r.key.id === "parent")!;
+		const parent = rows.find((r) => r.key.id === "uconv-parent")!;
 		const child = rows.find((r) => r.key.id === "child")!;
-		expect(child.lineage?.parent).toEqual({ engine: "codex", id: "parent" });
+		expect(child.lineage?.parent).toEqual({ engine: "codex", id: "uconv-parent" });
 		expect(parent.lineage?.childCount).toBe(1);
 	});
 
@@ -128,6 +128,7 @@ describe("通用引擎影子会话行（P1b-1 常发）", () => {
 		const extra = rows.find((r) => r.key.id === "subconv-x")!;
 		expect(extra).toBeDefined();
 		expect(extra.project).toBe(PROJECT);
+		expect(extra.lineage?.parent).toEqual({ engine: "pi", id: "c-12" });
 	});
 
 	it("原生子会话（父是 uconv-/subconv-）不重复带进本项目", () => {
@@ -160,10 +161,30 @@ describe("通用引擎影子会话行（P1b-1 常发）", () => {
 		const { host, sent, limits } = hostOf({
 			disk: [conv("a", { updatedAt: 300 }), conv("b", { updatedAt: 200 }), conv("c", { updatedAt: 100 })],
 		});
-		limits.set(PROJECT.toLowerCase(), 2);
 		limits.set(normalizePathKey(PROJECT), 2);
 		emitUniversalShadowSessionRows(host, "codex");
 		expect(rowsOf(sent).rows.map((r) => r.key.id)).toEqual(["a", "b"]);
+	});
+
+	it("轻量子代理元数据仍保留摘要、消息数和排序时间", () => {
+		const { host, sent } = hostOf({
+			disk: [
+				conv("subconv-meta", {
+					messages: [],
+					messageCount: 3,
+					firstMessage: "轻量摘要",
+					editedAt: 123,
+					isSubagent: true,
+					subagentParentId: "c-1",
+				}),
+			],
+		});
+		emitUniversalShadowSessionRows(host, "codex");
+		const row = rowsOf(sent).rows[0];
+		expect(row.messageCount).toBe(3);
+		expect(row.firstMessage).toBe("轻量摘要");
+		expect(row.editedAt).toBe(123);
+		expect(row.lineage?.parent).toEqual({ engine: "pi", id: "c-1" });
 	});
 
 	it("activity：streaming 与提问", () => {

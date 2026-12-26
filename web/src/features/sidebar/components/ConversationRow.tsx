@@ -299,7 +299,7 @@ export function ConversationRow({
 								hasStreaming={hasStreaming}
 								hasQuestion={hasQuestion}
 								hasError={hasError}
-								onToggle={() => toggleSubagents(v.id)}
+								onToggle={() => toggleSubagents(v.familyId)}
 							/>
 						)}
 						{c.pinned && (
@@ -569,7 +569,7 @@ export function ConversationRow({
 									hasStreaming={hasStreaming}
 									hasQuestion={hasQuestion}
 									hasError={hasError}
-									onToggle={() => toggleSubagents(v.id)}
+									onToggle={() => toggleSubagents(v.familyId)}
 								/>
 							)}
 							<RowStatusIndicator kind={statusKind} time={convTime} title={statusTitle} />

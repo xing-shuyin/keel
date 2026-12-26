@@ -38,7 +38,8 @@ export function isPendingUniversalTurn(turn?: {
 /** 盘上通用引擎会话是否值得进历史列表（有消息 / 置顶 / 已命名，且非一次性子代理）；空白「新对话」不落历史。 */
 export function hasUniversalHistoryRow(conv: UniversalConversation): boolean {
 	if (conv.isSubagent && conv.isEphemeral) return false;
-	return conv.messages.length > 0 || Boolean(conv.pinned) || !isDefaultConversationTitle(conv.title);
+	const messageCount = conv.messageCount ?? conv.messages.length;
+	return messageCount > 0 || Boolean(conv.pinned) || !isDefaultConversationTitle(conv.title);
 }
 
 /** 一条通用引擎会话 → 目录条目（会话行与跨引擎目录共用这一份映射）。 */
@@ -48,19 +49,23 @@ export function universalConversationRecord(
 	conv: UniversalConversation,
 	persisted: boolean,
 	projectOverride?: string,
+	parentEngine?: EngineId,
 ): SessionRecord {
 	const keyOf = (id: string): SessionKey => sessionKeyOf(engine, id);
-	const editedAt = lastUserMessageAt(conv.messages);
+	const editedAt = conv.editedAt ?? lastUserMessageAt(conv.messages);
+	const parentId = conv.subagentParentId;
+	const resolvedParentEngine =
+		parentEngine ?? (/^(uconv-|subconv-)/i.test(parentId ?? "") ? engine : ("pi" as EngineId));
 	return {
 		key: keyOf(conv.id),
 		project: projectOverride ?? conv.cwd ?? project,
 		title: conv.title,
-		firstMessage: firstUserText(conv) || conv.title,
-		messageCount: conv.messages.length,
+		firstMessage: conv.firstMessage || firstUserText(conv) || conv.title,
+		messageCount: conv.messageCount ?? conv.messages.length,
 		modified: conv.updatedAt,
 		...(editedAt ? { editedAt } : {}),
 		pinned: Boolean(conv.pinned),
-		...(conv.subagentParentId ? { parent: keyOf(conv.subagentParentId), depth: 1 } : {}),
+		...(parentId ? { parent: sessionKeyOf(resolvedParentEngine, parentId), depth: 1 } : {}),
 		...(conv.subagentType || conv.subagentError || conv.subagentReadOnly
 			? {
 					badges: {
@@ -112,8 +117,12 @@ export function emitUniversalShadowSessionRows(
 	const project = options.project ?? host.cwd();
 	const projectKey = normalizePathKey(project);
 	const keyOf = (id: string): SessionKey => sessionKeyOf(engine, id);
-	const toRecord = (conv: UniversalConversation, persisted: boolean, projectOverride?: string): SessionRecord =>
-		universalConversationRecord(engine, project, conv, persisted, projectOverride);
+	const toRecord = (
+		conv: UniversalConversation,
+		persisted: boolean,
+		projectOverride?: string,
+		parentEngine?: EngineId,
+	): SessionRecord => universalConversationRecord(engine, project, conv, persisted, projectOverride, parentEngine);
 
 	// 一次扫描，两个用途（目录条目 + 血缘分母）：别为了会话行把项目目录读两遍。
 	let snapshot: UniversalConversation[] | undefined;
@@ -139,7 +148,7 @@ export function emitUniversalShadowSessionRows(
 			normalizePathKey(targetCwd) === projectKey
 				? [
 						...load(targetCwd).map((conv) => toRecord(conv, true)),
-						...crossProjectExtras.map((conv) => toRecord(conv, true, project)),
+						...crossProjectExtras.map((conv) => toRecord(conv, true, project, "pi")),
 					]
 				: load(targetCwd).map((conv) => toRecord(conv, true)),
 	};

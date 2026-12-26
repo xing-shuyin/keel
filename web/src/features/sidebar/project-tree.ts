@@ -1,4 +1,4 @@
-import { isBlankSessionRow } from "../../../../shared/session";
+import { isBlankSessionRow, sessionKeyId } from "../../../../shared/session";
 import { buildConversationRows, groupConversations, type ConvRowItem } from "../../conv-groups";
 import { conversationOrder, conversationOrderScope, type ConversationOrderTarget } from "../../conversation-order";
 import { nativeCliRowState } from "../../native-cli";
@@ -8,10 +8,10 @@ import { normalizeSessionPathKey } from "../../use-chat";
 import { SESSION_ROWS_DEFAULT } from "./model";
 import {
 	rowAddress,
+	rowFamilyId,
 	rowId,
 	rowIsSubagent,
-	rowLookupByIds,
-	rowParentId,
+	rowParentFamilyId,
 	rowProbeOf as rowProbe,
 } from "./session-row-view";
 
@@ -58,24 +58,29 @@ export interface ProjectTreeEntry {
 type UnreadProbe = { id?: string; sessionId?: string; sessionFile?: string; path?: string };
 type CheckUnread = (keys: UnreadProbe) => boolean;
 
+function scopeFamilyIdOf(list: SessionRow[], scopeId: string): string {
+	const scopeRow = list.find((row) => rowId(row) === scopeId || rowFamilyId(row) === scopeId);
+	return scopeRow ? rowFamilyId(scopeRow) : scopeId;
+}
+
 function isSubagentInScope(
-	byId: Map<string, SessionRow>,
+	byFamilyId: Map<string, SessionRow>,
 	c: SessionRow,
-	scopeId: string,
+	scopeFamilyId: string,
 	includeSelf: boolean,
 ): boolean {
-	const selfId = rowId(c);
-	if (selfId === scopeId) return includeSelf && rowIsSubagent(byId.get(scopeId) ?? c);
+	const selfFamilyId = rowFamilyId(c);
+	if (selfFamilyId === scopeFamilyId) return includeSelf && rowIsSubagent(byFamilyId.get(scopeFamilyId) ?? c);
 	let cur: SessionRow | undefined = c;
 	const seen = new Set<string>();
 	for (;;) {
-		const pid = rowParentId(cur);
-		if (!pid) return false;
-		const parent = byId.get(pid);
-		if (pid === scopeId || (parent && rowId(parent) === scopeId)) return true;
-		if (!parent || seen.has(rowId(parent))) return false;
-		seen.add(rowId(parent));
-		cur = parent;
+		const parentFamilyId = rowParentFamilyId(cur);
+		if (!parentFamilyId) return false;
+		if (parentFamilyId === scopeFamilyId) return true;
+		if (seen.has(parentFamilyId)) return false;
+		seen.add(parentFamilyId);
+		cur = byFamilyId.get(parentFamilyId);
+		if (!cur) return false;
 	}
 }
 
@@ -83,40 +88,43 @@ export function finishedSubagentCountFor(list: SessionRow[], activeConversationI
 	if (!scopeId) {
 		return list.filter((c) => rowIsSubagent(c) && !c.activity.streaming && rowId(c) !== activeConversationId).length;
 	}
-	const byId = rowLookupByIds(list);
+	const byFamilyId = new Map(list.map((c) => [rowFamilyId(c), c]));
+	const scopeFamilyId = scopeFamilyIdOf(list, scopeId);
 	return list.filter(
 		(c) =>
 			rowIsSubagent(c) &&
 			!c.activity.streaming &&
 			rowId(c) !== activeConversationId &&
-			isSubagentInScope(byId, c, scopeId, true),
+			isSubagentInScope(byFamilyId, c, scopeFamilyId, true),
 	).length;
 }
 
 export function countScopeSubagents(list: SessionRow[], scopeId?: string): number {
 	if (!scopeId) return list.filter((c) => rowIsSubagent(c)).length;
-	const byId = rowLookupByIds(list);
-	return list.filter((c) => rowIsSubagent(c) && isSubagentInScope(byId, c, scopeId, true)).length;
+	const byFamilyId = new Map(list.map((c) => [rowFamilyId(c), c]));
+	const scopeFamilyId = scopeFamilyIdOf(list, scopeId);
+	return list.filter((c) => rowIsSubagent(c) && isSubagentInScope(byFamilyId, c, scopeFamilyId, true)).length;
 }
 
 export function countRunningSubagentDescendants(list: SessionRow[], scopeId?: string): number {
 	if (!scopeId) return 0;
-	const byId = rowLookupByIds(list);
+	const byFamilyId = new Map(list.map((c) => [rowFamilyId(c), c]));
+	const scopeFamilyId = scopeFamilyIdOf(list, scopeId);
 	return list.filter(
-		(c) => rowIsSubagent(c) && c.activity.streaming === true && isSubagentInScope(byId, c, scopeId, false),
+		(c) => rowIsSubagent(c) && c.activity.streaming === true && isSubagentInScope(byFamilyId, c, scopeFamilyId, false),
 	).length;
 }
 
 export function buildRunningInfoBySession(runningAll: RowConv[]): SessionIdentityIndex<HistoryRunningInfo> {
-	const byId = new Map<string, RowConv>();
+	const byFamilyId = new Map<string, RowConv>();
 	const kids = new Map<string, RowConv[]>();
-	for (const c of runningAll) byId.set(rowId(c), c);
+	for (const c of runningAll) byFamilyId.set(rowFamilyId(c), c);
 	for (const c of runningAll) {
-		const pid = rowParentId(c);
-		if (pid && byId.has(pid)) {
-			const arr = kids.get(pid) ?? [];
+		const parentFamilyId = rowParentFamilyId(c);
+		if (parentFamilyId && byFamilyId.has(parentFamilyId)) {
+			const arr = kids.get(parentFamilyId) ?? [];
 			arr.push(c);
-			kids.set(pid, arr);
+			kids.set(parentFamilyId, arr);
 		}
 	}
 
@@ -126,11 +134,11 @@ export function buildRunningInfoBySession(runningAll: RowConv[]): SessionIdentit
 		const visited = new Set<string>();
 		while (queue.length > 0) {
 			const item = queue.shift()!;
-			const itemId = rowId(item);
-			if (visited.has(itemId)) continue;
-			visited.add(itemId);
+			const familyId = rowFamilyId(item);
+			if (visited.has(familyId)) continue;
+			visited.add(familyId);
 			res.push(item);
-			const sub = kids.get(itemId);
+			const sub = kids.get(familyId);
 			if (sub) queue.push(...sub);
 		}
 		return res;
@@ -139,7 +147,7 @@ export function buildRunningInfoBySession(runningAll: RowConv[]): SessionIdentit
 	const index = new SessionIdentityIndex<HistoryRunningInfo>();
 
 	for (const c of runningAll) {
-		const descendants = getDescendants(rowId(c));
+		const descendants = getDescendants(rowFamilyId(c));
 		// 输出与「排队/收尾」是两种事实，必须分开给（行状态判定单源见 `row-status.ts`）。
 		const hasStreaming = descendants.some((d) => d.activity.streaming === true);
 		const hasPending = descendants.some((d) => d.activity.pending === true);
@@ -187,27 +195,47 @@ export function visibleHistoryBlocks(
 	blocks: ProjectTreeBlock[],
 	topVisible: ReadonlySet<SessionRow>,
 ): ProjectTreeBlock[] {
-	const out = new Set<ProjectTreeBlock>();
-	let attached = true;
+	const included = new Set<ProjectTreeBlock>();
+	const familyToBlock = new Map<string, ProjectTreeBlock>();
+	const familiesOf = (block: ProjectTreeBlock): string[] =>
+		block.kind === "conversation" ? block.rows.map((row) => rowFamilyId(row.c)) : [rowFamilyId(block.target)];
+	const parentFamilyOf = (block: ProjectTreeBlock): string | undefined => {
+		const target = block.kind === "conversation" ? block.rows[0]?.c : block.target;
+		if (!target) return undefined;
+		return block.kind === "conversation"
+			? rowParentFamilyId(target)
+			: target.lineage?.parent
+				? sessionKeyId(target.lineage.parent)
+				: undefined;
+	};
 	for (const block of blocks) {
-		if (block.kind === "conversation") {
-			out.add(block);
-			attached = true;
-			continue;
-		}
-		const t = block.target;
-		if (t.lineage?.parent) {
-			if (attached) out.add(block);
-			continue;
-		}
-		if (topVisible.has(t)) {
-			out.add(block);
-			attached = true;
-		} else {
-			attached = false;
+		for (const familyId of familiesOf(block)) {
+			if (!familyToBlock.has(familyId)) familyToBlock.set(familyId, block);
 		}
 	}
-	return blocks.filter((block) => out.has(block));
+	const includeWithAncestors = (block: ProjectTreeBlock) => {
+		let current: ProjectTreeBlock | undefined = block;
+		const seen = new Set<ProjectTreeBlock>();
+		while (current && !seen.has(current)) {
+			seen.add(current);
+			included.add(current);
+			const parentFamilyId = parentFamilyOf(current);
+			current = parentFamilyId ? familyToBlock.get(parentFamilyId) : undefined;
+		}
+	};
+	// 驻留/运行块始终显示；如果它的父块被历史分页配额裁掉，连父块一起拉回来，
+	// 避免「子代理单独漏出来」以及父行没有折叠/计数徽标。
+	for (const block of blocks) {
+		if (block.kind === "conversation") includeWithAncestors(block);
+		else if (!block.target.lineage?.parent && topVisible.has(block.target)) includeWithAncestors(block);
+	}
+	// 已显示父块的历史子块整族跟随，不占一级历史分页名额。
+	for (const block of blocks) {
+		if (block.kind !== "session" || !block.target.lineage?.parent) continue;
+		const parentBlock = familyToBlock.get(sessionKeyId(block.target.lineage.parent));
+		if (parentBlock && included.has(parentBlock)) includeWithAncestors(block);
+	}
+	return blocks.filter((block) => included.has(block));
 }
 
 /**
@@ -224,7 +252,8 @@ function nestSubagentBlocks(blocks: ProjectTreeBlock[], collapsed?: Set<string>)
 		else index.set(key, [idx]);
 	};
 	const keysOf = (row: SessionRow): string[] => {
-		const keys = [row.key.id, rowId(row)];
+		// 新写入统一用稳定家族键；其余别名只用于兼容旧分页帧和旧折叠状态。
+		const keys = [rowFamilyId(row), row.key.id, rowId(row)];
 		if (row.address) keys.push(row.address);
 		return keys;
 	};
@@ -242,13 +271,26 @@ function nestSubagentBlocks(blocks: ProjectTreeBlock[], collapsed?: Set<string>)
 		for (const k of keys) add(k, i);
 	}
 	const parent = new Array<number>(blocks.length).fill(-1);
+	const orphan = new Set<number>();
 	for (let i = 0; i < blocks.length; i++) {
 		const b = blocks[i];
 		const pid =
-			b.kind === "conversation" ? (b.rows?.[0] ? rowParentId(b.rows[0].c) : undefined) : b.target.lineage?.parent?.id;
+			b.kind === "conversation"
+				? b.rows?.[0]
+					? rowParentFamilyId(b.rows[0].c)
+					: undefined
+				: (() => {
+						const parent = b.target.lineage?.parent;
+						return parent ? sessionKeyId(parent) : undefined;
+					})();
 		if (!pid) continue;
 		const candidates = index.get(pid);
-		if (!candidates) continue;
+		if (!candidates) {
+			// 启动时子帧可能先于父帧到达；父行不在当前树里就暂时不画，
+			// 等父帧/“加载更多”把家族补齐后自然归并，避免子代理单独刷屏。
+			orphan.add(i);
+			continue;
+		}
 		const p = candidates.find((j) => j !== i);
 		if (p === undefined) continue;
 		parent[i] = p;
@@ -278,6 +320,43 @@ function nestSubagentBlocks(blocks: ProjectTreeBlock[], collapsed?: Set<string>)
 			else children.set(p, [i]);
 		}
 	}
+	const orphanQueue = [...orphan];
+	for (let cursor = 0; cursor < orphanQueue.length; cursor++) {
+		for (const child of children.get(orphanQueue[cursor]) ?? []) {
+			if (orphan.has(child)) continue;
+			orphan.add(child);
+			orphanQueue.push(child);
+		}
+	}
+	// 运行行最初只由驻留会话构成；历史子代理块是后面才挂上来的。
+	// 在完整家族树上重算一次父行徽标，避免“子会话可见但父行没有折叠按钮/只统计已打开子代理”。
+	for (let i = 0; i < blocks.length; i++) {
+		const block = blocks[i];
+		const kids = children.get(i);
+		if (!kids?.length || block.kind !== "conversation") continue;
+		const row = block.rows[0];
+		if (!row) continue;
+		const descendants: number[] = [];
+		const queue = [...kids];
+		const visited = new Set<number>();
+		for (let cursor = 0; cursor < queue.length; cursor++) {
+			const child = queue[cursor];
+			if (visited.has(child)) continue;
+			visited.add(child);
+			descendants.push(child);
+			queue.push(...(children.get(child) ?? []));
+		}
+		row.hasKids = true;
+		row.descendantCount = Math.max(row.descendantCount, descendants.length);
+		row.isCollapsed = Boolean(
+			collapsed?.has?.(rowFamilyId(row.c)) || collapsed?.has?.(rowId(row.c)) || collapsed?.has?.(row.c.key.id),
+		);
+		row.hasStreaming =
+			row.hasStreaming || descendants.some((child) => blocks[child].target.activity.streaming === true);
+		row.hasError = row.hasError || descendants.some((child) => Boolean(blocks[child].target.badges?.error));
+		row.hasQuestion =
+			row.hasQuestion || descendants.some((child) => blocks[child].target.activity.question !== undefined);
+	}
 	const out: ProjectTreeBlock[] = [];
 	const seen = new Set<number>();
 	const blocked = new Set<number>();
@@ -293,12 +372,16 @@ function nestSubagentBlocks(blocks: ProjectTreeBlock[], collapsed?: Set<string>)
 		out.push(b);
 		const kids = children.get(i);
 		if (!kids) return;
-		const isCollapsed = collapsed?.has?.(b.kind === "conversation" ? rowId(b.target) : b.target.key.id);
+		const isCollapsed = Boolean(
+			collapsed?.has?.(b.kind === "conversation" ? rowFamilyId(b.target) : sessionKeyId(b.target.key)) ||
+			collapsed?.has?.(b.kind === "conversation" ? rowId(b.target) : b.target.key.id) ||
+			collapsed?.has?.(b.target.key.id),
+		);
 		if (isCollapsed) for (const child of kids) mark(child);
 		else for (const child of kids) emit(child);
 	};
-	for (let i = 0; i < blocks.length; i++) if (parent[i] < 0) emit(i);
-	for (let i = 0; i < blocks.length; i++) if (!seen.has(i) && !blocked.has(i)) emit(i);
+	for (let i = 0; i < blocks.length; i++) if (parent[i] < 0 && !orphan.has(i)) emit(i);
+	for (let i = 0; i < blocks.length; i++) if (!seen.has(i) && !blocked.has(i) && !orphan.has(i)) emit(i);
 	return out;
 }
 
