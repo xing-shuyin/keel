@@ -269,6 +269,7 @@ export class UniversalSession implements DispatchSession {
 	/** 快照出帧：闸、合帧定时器与待发全量标记都在模块里，这里只注入会话状态与发送能力。 */
 	private readonly snapshotEmitter = new SnapshotEmitter({
 		currentState: (id) => this.nextSnapshotState(id),
+		activeConversationId: () => this.activeConvId,
 		send: (msg) => this.send(msg),
 		sinks: () => this.sinks,
 		isDisposed: () => this.disposed,
@@ -807,12 +808,8 @@ export class UniversalSession implements DispatchSession {
 		}
 	}
 
-	flushSnapshot(forceFull = false, conversationId?: string): void {
-		this.snapshotEmitter.flushSnapshot(
-			forceFull,
-			conversationId,
-			conversationId !== undefined && conversationId !== this.activeConvId,
-		);
+	flushSnapshot(forceFull = false): void {
+		this.snapshotEmitter.flushSnapshot(forceFull);
 	}
 
 	/**
@@ -1184,9 +1181,7 @@ export class UniversalSession implements DispatchSession {
 			deleteActiveTurn: (id) => this.activeTurns.delete(id),
 			isDisposed: () => this.disposed,
 			snapshotTimer: () => this.snapshotTimer,
-			setSnapshotTimer: (timer) => {
-				this.snapshotTimer = timer;
-			},
+			setSnapshotTimer: (timer) => (this.snapshotTimer = timer),
 			cancelQuestions: (id, reason) => this.askWaiter.cancelConversation(id, reason),
 			onRunEvent: (event) => this.onRunEvent?.(event),
 			clientId: () => this.clientId,
@@ -1199,7 +1194,7 @@ export class UniversalSession implements DispatchSession {
 			queueWrite: (cwd, conv) => this.store.queueWrite(cwd, conv),
 			rememberMarkerOrigin: (id, origin) => this.markerOrigins.set(id, origin),
 			handleAssistantText: (id, text) => this.markerSvc.handleAssistantText(id, text),
-			flushSnapshotForConversation: (id) => this.flushSnapshot(false, id),
+			flushSnapshotForConversation: (id) => this.snapshotEmitter.flushConversationSnapshot(id),
 			refreshSessions: () => this.refreshSessions(),
 			prompt: (text, attachments, queued, conv, mode, cid, ctrl) =>
 				this.prompt(text, attachments as any, queued as any, conv, mode, cid, ctrl, true),

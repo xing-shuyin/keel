@@ -22,6 +22,8 @@ export const SNAPSHOT_INTERVAL_MS = 60;
 export interface SnapshotEmitterHost {
 	/** 当前会话状态（快照基线）：每帧现算，rev / version 的递增等副作用留在组合根。 */
 	currentState: (conversationId?: string) => UiState;
+	/** 宿主当前激活的对话 id（非活动会话收尾只发缓存帧）。 */
+	activeConversationId?: () => string;
 	/** 扇出发送（与 `UniversalSession.send` 同源）：非快照帧仍从组合根走这里。 */
 	send: (msg: ServerMessage) => void;
 	/** 已挂载的 sink，按挂载顺序（attach / detach 后取 live 集合）。 */
@@ -70,6 +72,11 @@ export class SnapshotEmitter {
 	}
 
 	/** 立即出帧：`forceFull` 跳过增量判定（全量重发）。销毁后直接返回。 */
+	/** 非活动会话收尾只广播缓存帧（cacheOnly），不打断客户端正在查看的对话。 */
+	flushConversationSnapshot(conversationId: string): void {
+		this.flushSnapshot(false, conversationId, conversationId !== this.host.activeConversationId?.());
+	}
+
 	flushSnapshot(forceFull = false, conversationId?: string, cacheOnly = false): void {
 		if (this.host.isDisposed()) return;
 		this.pushSnapshot(this.host.currentState(conversationId), forceFull, cacheOnly);
