@@ -125,6 +125,14 @@ export const QUICK_PRESETS: QuickProviderPreset[] = [
 		tag: "聚合",
 	},
 	{
+		id: "atlascloud",
+		name: "Atlas Cloud",
+		api: "openai-completions",
+		baseUrl: "https://api.atlascloud.ai/v1",
+		authHeader: true,
+		tag: "聚合",
+	},
+	{
 		id: "moonshot",
 		name: "Moonshot (Kimi)",
 		api: "openai-completions",
