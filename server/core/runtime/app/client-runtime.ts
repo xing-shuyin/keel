@@ -431,8 +431,7 @@ export class ClientRuntime {
 		return this.registry.list().reduce((sum, conv) => sum + conv.queues.total(), 0);
 	}
 	/** 设置帧（还没 attach 就不发，等连接期那一次）。 */ readonly pushSettings = () => this.frames?.pushSettings();
-	snapshotView(): SnapshotView {
-		const conv = this.registry.activeConv();
+	snapshotView(conv = this.registry.activeConv()): SnapshotView {
 		return {
 			env: {
 				// 环境视图每帧现算：装完 pi CLI / 改了设置之后不必重连就能翻真。
@@ -451,10 +450,10 @@ export class ClientRuntime {
 	snapshotStateFor(convId: string): ReturnType<typeof buildSnapshotState> | undefined {
 		const conv = this.registry.get(convId);
 		if (!conv) return undefined;
-		const view = this.snapshotView();
+		const view = this.snapshotView(conv);
 		// 共享视图看的是这条对话自己的 cwd（宿主 runtime 的工作区可能不是它，如插件多会话 /cwd）。
 		const env = conv.meta.cwd ? { ...view.env, cwd: conv.meta.cwd } : view.env;
-		return buildSnapshotState(0, env, this.conversationView(conv));
+		return buildSnapshotState(0, env, view.conversation);
 	}
 
 	/** 回合收尾按会话出帧：活动会话走正常快照，后台会话只刷新前端缓存。 */

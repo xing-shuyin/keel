@@ -358,3 +358,39 @@ describe("dispatchSharedConversationMessage：dismiss_finished_subagents 范围�
 		});
 	});
 });
+
+describe("共享快照投影", () => {
+	it("同一次宿主刷新只投影一次，各端权限和版本独立，下次刷新重新投影", () => {
+		const h = makeHarness();
+		h.openViewer("a", h.viewerFrames, true);
+		h.openViewer("b", h.secondFrames, false);
+		h.registry.refreshViewer("a", h.runtimes, { force: true });
+		const build = vi.spyOn(h.ownerRuntime, "snapshotStateFor");
+		h.registry.refreshOwner(h.ownerRuntime.clientId, h.runtimes, { force: true });
+		expect(build).toHaveBeenCalledTimes(1);
+		expect(h.viewerFrames.at(-1).state).toMatchObject({ rev: 3, sharedConversation: { readOnly: true } });
+		expect(h.secondFrames.at(-1).state).toMatchObject({ rev: 2, sharedConversation: { readOnly: false } });
+		h.registry.refreshOwner(h.ownerRuntime.clientId, h.runtimes);
+		expect(build).toHaveBeenCalledTimes(2);
+	});
+	it("非活动会话快照只构建目标视图，保留目标工作目录", async () => {
+		const { ClientRuntime } = await import("./client-runtime.js");
+		const h = makeHarness();
+		const project = vi.fn(() => ({
+			conversationId: h.conv.id,
+			messages: [],
+			availableThinkingLevels: [],
+			steering: [],
+			followUp: [],
+			tools: [],
+		}));
+		const rt = Object.assign(Object.create(ClientRuntime.prototype), {
+			options: { env: () => ({}), clientId: "owner" },
+			registry: { get: h.ownerRuntime.registry.get, activeConv: () => ({ id: "other" }) },
+			conversationView: project,
+		});
+		expect(rt.snapshotStateFor(h.conv.id)).toMatchObject({ cwd: h.conv.meta.cwd, conversationId: h.conv.id });
+		expect(project).toHaveBeenCalledTimes(1);
+		expect(project).toHaveBeenCalledWith(h.conv);
+	});
+});

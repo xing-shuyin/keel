@@ -119,6 +119,8 @@ export class SharedViewerRegistry {
 	refreshOwner(ownerId: string, runtimes: ReadonlyMap<string, ClientRuntime>, options: { force?: boolean } = {}): void {
 		if (this.viewers.size === 0) return;
 		const ownerRt = runtimes.get(ownerId);
+		// 仅在本次同步刷新中复用宿主投影；权限、rev 和增量基线仍按观众分别处理。
+		const states = new Map<string, ReturnType<ClientRuntime["snapshotStateFor"]>>();
 		for (const [viewerId, entry] of [...this.viewers.entries()]) {
 			if (entry.ownerId !== ownerId) continue;
 			if (!ownerRt || !ownerRt.registry.get(entry.conversationId)) {
@@ -126,7 +128,10 @@ export class SharedViewerRegistry {
 				this.channels.delete(entry.send);
 				continue;
 			}
-			this.pushEntry(entry, ownerRt, options);
+			const id = entry.conversationId;
+			if (!states.has(id)) states.set(id, ownerRt.snapshotStateFor(id));
+			const state = states.get(id);
+			if (state) this.pushEntry(entry, ownerRt, options, state);
 		}
 	}
 
@@ -218,8 +223,12 @@ export class SharedViewerRegistry {
 		return true;
 	}
 
-	private pushEntry(entry: SharedViewerEntry, ownerRt: ClientRuntime, options: { force?: boolean } = {}): void {
-		const state = ownerRt.snapshotStateFor(entry.conversationId);
+	private pushEntry(
+		entry: SharedViewerEntry,
+		ownerRt: ClientRuntime,
+		options: { force?: boolean } = {},
+		state = ownerRt.snapshotStateFor(entry.conversationId),
+	): void {
 		if (!state) return;
 		const conv = ownerRt.registry.get(entry.conversationId);
 		const controller = conv?.controller?.holder;

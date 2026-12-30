@@ -2,7 +2,7 @@ import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import type { TextQuote, UiContentBlock, UiImageBlock, UiMessage } from "../../../shared/protocol.js";
 import { classifyModelError, modelErrorReport, type ModelRetryRecord } from "./model-error.js";
 import { splitQuotedPrompt, type QueuedAttachmentMeta } from "../../../shared/text-quote.js";
-import { saveAttachmentSync } from "./attachment-store.js";
+import { imageAttachmentUrl } from "./attachment-store.js";
 import { stripMarkers } from "./markers/index.js";
 import { formatToolArgumentsText } from "../../../shared/tool-args-text.js";
 
@@ -98,9 +98,7 @@ function imageBlockToUi(b: unknown, cap = Number.POSITIVE_INFINITY): UiImageBloc
 		if (img.data.length > cap) return undefined;
 		const mimeType = img.mimeType ?? "image/png";
 		try {
-			const buf = Buffer.from(img.data, "base64");
-			const rec = saveAttachmentSync(buf, mimeType);
-			return { type: "image", dataUrl: rec.url, mimeType };
+			return { type: "image", dataUrl: imageAttachmentUrl(img, img.data, mimeType), mimeType };
 		} catch {
 			const dataUrl = `data:${mimeType};base64,${img.data}`;
 			if (dataUrl.length > cap) return undefined;
@@ -111,9 +109,7 @@ function imageBlockToUi(b: unknown, cap = Number.POSITIVE_INFINITY): UiImageBloc
 		if (src.data.length > cap) return undefined;
 		const mimeType = src.mediaType ?? "image/png";
 		try {
-			const buf = Buffer.from(src.data, "base64");
-			const rec = saveAttachmentSync(buf, mimeType);
-			return { type: "image", dataUrl: rec.url, mimeType };
+			return { type: "image", dataUrl: imageAttachmentUrl(src, src.data, mimeType), mimeType };
 		} catch {
 			const dataUrl = `data:${mimeType};base64,${src.data}`;
 			if (dataUrl.length > cap) return undefined;

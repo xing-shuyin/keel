@@ -8,6 +8,7 @@ interface AttachmentStore {
 	dir: string;
 	files: Map<string, Set<string>>;
 	ready?: Promise<void>;
+	images: WeakMap<object, { data: string; mimeType: string; filePath: string; url: string }>;
 }
 
 let store: AttachmentStore | undefined;
@@ -36,7 +37,7 @@ function ensureIndex(target: AttachmentStore): Promise<void> {
 export function initAttachmentStore(dataDir: string): string {
 	const dir = join(dataDir, "attachments");
 	if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-	store = { dir, files: new Map() };
+	store = { dir, files: new Map(), images: new WeakMap() };
 	return dir;
 }
 
@@ -106,6 +107,16 @@ export async function saveAttachment(
 		url: `/api/attachment/${hash}`,
 		filePath,
 	};
+}
+
+/** 同一历史图片反复出帧时，复用当前存储中的附件；文件被清理后重新物化。 */
+export function imageAttachmentUrl(block: object, data: string, mimeType: string): string {
+	const images = store?.images;
+	const hit = images?.get(block);
+	if (hit && hit.data === data && hit.mimeType === mimeType && existsSync(hit.filePath)) return hit.url;
+	const { filePath, url } = saveAttachmentSync(Buffer.from(data, "base64"), mimeType);
+	images?.set(block, { data, mimeType, filePath, url });
+	return url;
 }
 
 export function saveAttachmentSync(
