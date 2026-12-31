@@ -135,6 +135,14 @@ export const QUICK_PRESETS: QuickProviderPreset[] = [
 		tag: "聚合",
 	},
 	{
+		id: "aiapi-network",
+		name: "AI API (aiapi.network)",
+		api: "openai-completions",
+		baseUrl: "https://api.aiapi.network/v1",
+		authHeader: true,
+		tag: "聚合",
+	},
+	{
 		id: "moonshot",
 		name: "Moonshot (Kimi)",
 		api: "openai-completions",
