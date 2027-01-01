@@ -143,6 +143,14 @@ export const QUICK_PRESETS: QuickProviderPreset[] = [
 		tag: "聚合",
 	},
 	{
+		id: "quicksilverpro",
+		name: "QuickSilver Pro",
+		api: "openai-completions",
+		baseUrl: "https://api.quicksilverpro.io/v1",
+		authHeader: true,
+		tag: "聚合",
+	},
+	{
 		id: "moonshot",
 		name: "Moonshot (Kimi)",
 		api: "openai-completions",

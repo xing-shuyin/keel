@@ -59,6 +59,17 @@ describe("QUICK_PRESETS", () => {
 		});
 	});
 
+	it("QuickSilver Pro 预设走 OpenAI 兼容 chat completions，归入聚合类", () => {
+		const quicksilver = QUICK_PRESETS.find((p) => p.id === "quicksilverpro");
+		expect(quicksilver).toMatchObject({
+			name: "QuickSilver Pro",
+			api: "openai-completions",
+			baseUrl: "https://api.quicksilverpro.io/v1",
+			authHeader: true,
+			tag: "聚合",
+		});
+	});
+
 	it("预设 ID 互不重复", () => {
 		const ids = QUICK_PRESETS.map((p) => p.id);
 		expect(new Set(ids).size).toBe(ids.length);
