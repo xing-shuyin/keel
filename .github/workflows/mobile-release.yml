@@ -13,6 +13,12 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "已有的 v* tag：APK 挂到这个 Release 上（留空 = 只构建、不上传）"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: write
@@ -58,12 +64,19 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Resolve version
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
           VERSION="$(node -p "require('./package.json').version")"
           # 自动触发时必须先核对 tag 与 package.json：不一致就不许出包（APK 名/运行时版本都按它算）。
           if [ "${GITHUB_REF_TYPE:-}" = "tag" ] && [ "v$VERSION" != "$GITHUB_REF_NAME" ]; then
             echo "tag $GITHUB_REF_NAME 与 package.json 的 $VERSION 不一致，拒绝出包" >&2
+            exit 1
+          fi
+          # 手动兜底并指定了 Release（tag 那轮挂了要补一份 APK）时同样要对齐，免得挂错版本。
+          if [ -n "${INPUT_TAG}" ] && [ "v$VERSION" != "${INPUT_TAG}" ]; then
+            echo "指定的 tag ${INPUT_TAG} 与 package.json 的 $VERSION 不一致，拒绝出包" >&2
             exit 1
           fi
           IFS=. read -r MAJOR MINOR PATCH <<< "$VERSION"
@@ -172,13 +185,14 @@ jobs:
           if-no-files-found: error
 
       - name: Attach APK to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/') || inputs.tag != ''
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          TAG="${GITHUB_REF_NAME}"
+          TAG="${RELEASE_TAG:-$GITHUB_REF_NAME}"
           # release-notes.yml 并行跑，等 Release 建出来（最多 3 分钟）再挂资产
           for _ in $(seq 1 36); do
             if gh release view "$TAG" >/dev/null 2>&1; then break; fi
