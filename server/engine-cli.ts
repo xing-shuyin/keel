@@ -50,8 +50,14 @@ export function resolveCliExecutableLaunch(
 	args: readonly string[] = [],
 	options: NativeCliDiscoveryOptions = {},
 ): CliLaunch {
-	if ((options.platform ?? process.platform) !== "win32" && !options.autoDetect)
+	if ((options.platform ?? process.platform) !== "win32" && !options.autoDetect) {
+		// 显式给定的 JS 入口脚本（如自定义 codex/claude 包装脚本或测试夹具）直接 exec 需要 +x 与 shebang；
+		// 与 autoDetect/unwrapExecutable 口径一致，统一交给 node 解释器运行，避免 Linux EACCES/ENOEXEC。
+		if (/\.[cm]?js$/i.test(executable)) {
+			return { file: options.nodeExecutable ?? process.execPath, args: [executable, ...args] };
+		}
 		return { file: executable, args: [...args] };
+	}
 	const file = findNativeCliExecutable(executable, options);
 	if (!file) throw new Error(`CLI executable not found: ${executable}`);
 	return unwrapExecutable(file, args, options);
