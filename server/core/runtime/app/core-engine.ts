@@ -9,6 +9,8 @@ import {
 import type { ElsewhereRunning, ServerMessage } from "../../../../shared/protocol.js";
 import { toServiceInfo, launchOrigin } from "../launch-origin.js";
 import type { ModelAdminPort } from "../contracts/model-admin.js";
+import type { SessionTrashOpsPort } from "../contracts/session-trash.js";
+import { aggregateSessionTrashPorts } from "./session-trash-port-aggregate.js";
 import type { SettingsStorePort } from "../contracts/settings-store.js";
 import { QuiesceRejectedError } from "../contracts/quiesce.js";
 import type { PluginAgentToolFilter } from "../adapters/tools/plugin-agent-tools.js";
@@ -454,6 +456,31 @@ export class CoreEngine implements EngineService {
 	}
 	pluginClient(): DispatchSession | undefined {
 		return pickPluginClient(this.runtimes);
+	}
+
+	/**
+	 * #1297：插件宿主用的回收站运维面。pi 引擎下每个客户端运行时各有一份 registry / transport，
+	 * 这里先把本引擎的运行时聚合起来（守卫与「是否在跑」取并集、写操作交给持有该会话的那一份），
+	 * 跨引擎的再聚合由 `plugin-client-ports` 的 `createPluginSessionTrashOps` 负责。
+	 */
+	pluginSessionTrashOps(): SessionTrashOpsPort | undefined {
+		const ports: SessionTrashOpsPort[] = [];
+		for (const runtime of this.runtimes.values()) {
+			try {
+				const port = runtime.handlers().pluginSessionTrashOps?.();
+				if (port) ports.push(port);
+			} catch {}
+		}
+		return aggregateSessionTrashPorts(ports);
+	}
+
+	/** #1297：插件发起的全局变更（回收站）之后，刷新**所有**在线客户端的会话行。 */
+	async refreshSessions(): Promise<void> {
+		for (const runtime of this.runtimes.values()) {
+			try {
+				await runtime.handlers().refreshSessions();
+			} catch {}
+		}
 	}
 	chatFromPlugin(pluginId: string, req: PluginChatRequest) {
 		return chatFromPlugin(

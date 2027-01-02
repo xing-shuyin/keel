@@ -6,6 +6,11 @@ import { pickLatestClientSnapshot } from "../../plugin-conversation-view.js";
 import type { ClientStateStore } from "../../client-state.js";
 import type { SkillCatalogEntry } from "../../skill-tool.js";
 import { evaluateDecision, evaluateDecisionBatch } from "../../decision-service.js";
+import { createPluginSessionTrashOps } from "../../plugin-session-trash-ops.js";
+import { deliverAll } from "../../plugins/events.js";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { isInsideSessionsDir } from "../../core/runtime/session-search.js";
+import type { SessionTrashOpsPort } from "../../core/runtime/contracts/session-trash.js";
 import { ALL_AGENT_TOOL_ENTRIES, isToolSupportedOnPlatform } from "../../../shared/tool-catalog.js";
 
 export interface PluginClientPortsDeps {
@@ -17,7 +22,7 @@ export interface PluginClientPortsDeps {
 	resolveClientEngine: (clientId: string) => EngineId;
 	getService: () => EngineService;
 	deviceCenter: { workItems(method: string, args: Record<string, unknown>): Promise<unknown> };
-	stateStore: Pick<ClientStateStore, "getPresets" | "getSettings">;
+	stateStore: Pick<ClientStateStore, "getPresets" | "getSettings"> & { dataDir?: string };
 	skillCatalogFor: (clientId: string, cwd: string) => SkillCatalogEntry[];
 }
 
@@ -195,6 +200,36 @@ export function mountPluginClientPorts(deps: PluginClientPortsDeps): void {
 		});
 		return pickLatestClientSnapshot(snapshots);
 	};
+	// #1297：插件回收站表面与 wire 路径齐平——守卫谓词、运行中拒绝、purge 副作用（holder 驱逐 /
+	// 切换 / pin / 转录健康索引）全部复用运行时真实 trash ops，插件这边只做跨运行时聚合与广播。
+	(pm as any).sessionTrashOps = createPluginSessionTrashOps({
+		ports: () => {
+			const out: SessionTrashOpsPort[] = [];
+			for (const svc of activeEngines()) {
+				try {
+					const port = svc.pluginSessionTrashOps?.();
+					if (port) out.push(port);
+				} catch {}
+			}
+			return out;
+		},
+		dataDir: () => stateStore.dataDir,
+		fallbackAllows: (path) => isInsideSessionsDir(getAgentDir(), path),
+		// 插件发起的全局变更（如回收站列表）推给所有已连接客户端；宿主门面不对外暴露 deliverAll，
+		// 这里走 PluginManagerState 的 managerHost()（同文件里其它端口也是 `(pm as any)` 取用）。
+		deliverAll: (msg) => {
+			const host = (pm as { managerHost?: () => Parameters<typeof deliverAll>[0] }).managerHost?.();
+			if (host) deliverAll(host, msg);
+		},
+		refreshAll: () => {
+			for (const svc of activeEngines()) {
+				try {
+					void Promise.resolve(svc.refreshSessions?.()).catch(() => {});
+				} catch {}
+			}
+		},
+	});
+
 	pluginMgr.workItemsProvider = (pluginId, method, args) =>
 		deviceCenter.workItems(method, { ...args, connectorId: pluginId });
 	pluginMgr.chatProvider = (pluginId, req) =>

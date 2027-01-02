@@ -58,6 +58,20 @@ import type { PluginHost, PluginManager } from "./plugins.js";
 
 const execFileAsync = promisify(execFile);
 
+/** 把 wire 回收站运维的错误码翻成插件作者看得懂的一句话（#1297）。 */
+function trashErrorText(code: string | undefined, verb: "trashed" | "purged"): string {
+	switch (code) {
+		case "not-allowed":
+			return `Only transcripts inside the session directory can be ${verb}`;
+		case "running":
+			return `Cannot ${verb === "trashed" ? "trash" : "purge"} a running conversation`;
+		case "no-data-dir":
+			return "Host has no data directory configured";
+		default:
+			return code || `Failed to ${verb === "trashed" ? "trash" : "purge"} transcript`;
+	}
+}
+
 const NO_FS_PROMISE = Promise.reject(new Error('插件未声明能力 "fs"（manifest.permissions）——请求被拒'));
 NO_FS_PROMISE.catch(() => {});
 
@@ -423,6 +437,9 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
 		},
 		sessions: {
 			trash: {
+				// #1297：四个操作与 wire 路径（trashSession / restoreSession / purgeTrashedSession）齐平——
+				// 守卫谓词取运行时的 isAllowedPath、运行中对话拒绝、purge 走真实 ops（驱逐 holder、
+				// 切换客户端、清 pin 与转录健康索引），变更后向所有客户端推送 trashed_sessions + 会话行刷新。
 				list: async () => {
 					if (!deps.info.permissions?.includes("sessions.trash") || !deps.can("sessions.trash")) {
 						throw new Error('插件未声明能力 "sessions.trash"（manifest.permissions）——请求被拒');
@@ -433,13 +450,24 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
 					if (!deps.info.permissions?.includes("sessions.trash") || !deps.can("sessions.trash")) {
 						return { ok: false, error: '插件未声明能力 "sessions.trash"（manifest.permissions）——请求被拒' };
 					}
+					const ops = deps.manager.sessionTrashOps;
 					const path = String(req?.path ?? "").trim();
-					if (!path || !canDeleteSessionPath(path)) {
+					const allowed = path ? (ops?.allows ? ops.allows(path) : canDeleteSessionPath(path)) : false;
+					if (!allowed) {
 						return { ok: false, error: "Only transcripts inside the session directory can be trashed" };
 					}
-					const running = deps.manager.sessionTrashOps?.isRunning?.(path);
-					if (running) {
+					if (ops?.isRunning?.(path)) {
 						return { ok: false, error: "Cannot trash a running conversation" };
+					}
+					if (ops?.trash) {
+						const res = await ops.trash(path, {
+							...(req?.title ? { title: String(req.title) } : {}),
+							...(req?.cwd ? { cwd: String(req.cwd) } : {}),
+							...(req?.provenance ? { provenance: String(req.provenance) } : {}),
+						});
+						if (!res.ok) return { ok: false, error: trashErrorText(res.error, "trashed") };
+						ops.onChanged();
+						return { ok: true };
 					}
 					await getSessionTrash(deps.dataDir).trash({
 						sessionFile: path,
@@ -447,44 +475,61 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
 						...(req?.cwd ? { cwd: String(req.cwd) } : {}),
 						...(req?.provenance ? { provenance: String(req.provenance) } : {}),
 					});
-					deps.manager.sessionTrashOps?.onChanged?.();
+					ops?.onChanged();
 					return { ok: true };
 				},
 				restore: async (path) => {
 					if (!deps.info.permissions?.includes("sessions.trash") || !deps.can("sessions.trash")) {
 						return { ok: false, error: '插件未声明能力 "sessions.trash"（manifest.permissions）——请求被拒' };
 					}
+					const ops = deps.manager.sessionTrashOps;
 					const target = String(path ?? "").trim();
 					if (!target) return { ok: false, error: "path is required" };
+					const allowed = ops?.allows ? ops.allows(target) : canDeleteSessionPath(target);
+					if (!allowed) {
+						return { ok: false, error: "Only transcripts inside the session directory can be restored" };
+					}
+					if (ops?.restore) {
+						const res = await ops.restore(target);
+						ops.onChanged();
+						return { ok: res.ok };
+					}
 					const ok = await getSessionTrash(deps.dataDir).restore(target);
-					deps.manager.sessionTrashOps?.onChanged?.();
+					ops?.onChanged();
 					return { ok };
 				},
 				purge: async (path) => {
 					if (!deps.info.permissions?.includes("sessions.trash") || !deps.can("sessions.trash")) {
 						return { ok: false, error: '插件未声明能力 "sessions.trash"（manifest.permissions）——请求被拒' };
 					}
+					const ops = deps.manager.sessionTrashOps;
 					const target = String(path ?? "").trim();
-					if (!target || !canDeleteSessionPath(target)) {
+					const allowed = target ? (ops?.allows ? ops.allows(target) : canDeleteSessionPath(target)) : false;
+					if (!allowed) {
 						return { ok: false, error: "Only transcripts inside the session directory can be purged" };
 					}
-					if (deps.manager.sessionTrashOps?.isRunning?.(target)) {
+					if (ops?.isRunning?.(target)) {
 						return { ok: false, error: "Cannot purge a running conversation" };
 					}
-					if (deps.manager.sessionTrashOps?.purge) {
-						await deps.manager.sessionTrashOps.purge(target);
-					} else {
-						const res = await deleteSessionFile({
-							registry: new ConversationRegistry() as any,
-							sessionFile: target,
-							now: () => Date.now(),
-						});
-						if (!res.deleted) {
-							return { ok: false, error: res.reason ?? "Failed to purge transcript" };
+					if (ops?.purge) {
+						try {
+							await ops.purge(target);
+						} catch (err) {
+							return { ok: false, error: trashErrorText((err as Error)?.message, "purged") };
 						}
-						await getSessionTrash(deps.dataDir).clear(target);
+						ops.onChanged();
+						return { ok: true };
 					}
-					deps.manager.sessionTrashOps?.onChanged?.();
+					const res = await deleteSessionFile({
+						registry: new ConversationRegistry() as any,
+						sessionFile: target,
+						now: () => Date.now(),
+					});
+					if (!res.deleted) {
+						return { ok: false, error: res.reason ?? "Failed to purge transcript" };
+					}
+					await getSessionTrash(deps.dataDir).clear(target);
+					ops?.onChanged();
 					return { ok: true };
 				},
 			},

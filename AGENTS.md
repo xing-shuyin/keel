@@ -52,6 +52,7 @@ pi 编码智能体（`@earendil-works/pi-coding-agent` SDK）的 Web 聊天界�
 | 附件 / 图片预览 / OCR / 标注 / 系统截图 | `server/file-save.ts` |
 | 插件体系 / UI 插槽 / MCP 项目运行态 | `server/plugin-facade.ts`★ |
 | 插件物化 / 状态目录 | `server/plugin-paths.ts`★ |
+| **插件回收站表面**（与 wire 齐平：守卫 / 运行中拒绝 / purge 副作用） | `server/plugin-session-trash-ops.ts`★ |
 | 引擎自带插件行（DSH profile） | `server/dsh-plugin-overlay.ts`★ |
 | **独立 keel 引擎**（目标形态设计稿） | `keel-engine/src/index.ts`★ |
 | 统一 TTS / 系统语音 / 插件音色 / QQ 语音 | `server/tts-service.ts`★ |

@@ -183,11 +183,8 @@ export class PluginManagerState {
 		| undefined = undefined;
 	conversationLister:
 		(() => Array<PluginConversationListItem> | Promise<Array<PluginConversationListItem>>) | undefined = undefined;
-	sessionTrashOps?: {
-		isRunning?: (path: string) => boolean;
-		purge?: (path: string) => Promise<void>;
-		onChanged?: () => void;
-	};
+	/** #1297：跨在线运行时聚合的回收站运维面（守卫 / 运行中拒绝 / purge / 变更推送）。 */
+	sessionTrashOps?: import("../core/runtime/contracts/session-trash.js").PluginSessionTrashOps;
 	conversationSearcher:
 		| ((
 				query: string,

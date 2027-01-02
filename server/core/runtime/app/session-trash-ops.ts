@@ -12,7 +12,7 @@ function samefile(a: string, b: string): boolean {
 	return normalizePathKey(a) === normalizePathKey(b);
 }
 
-function isRunningHolder(
+export function isRunningSessionHolder(
 	deps: Pick<DeleteSessionDeps, "registry" | "isBackgroundActive">,
 	conv: Conversation,
 ): boolean {
@@ -81,7 +81,7 @@ export async function trashSession(
 	});
 	const targetCwd = opts?.cwd ?? holder?.meta.cwd ?? (await readCwdFromSessionHeader(abs)) ?? undefined;
 
-	if (holder && isRunningHolder(deps, holder)) {
+	if (holder && isRunningSessionHolder(deps, holder)) {
 		notice({
 			type: "notice",
 			level: "warning",

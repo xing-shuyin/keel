@@ -25,36 +25,37 @@
 
 ## 2. 按功能找代码（单源）
 
-| 功能                                         | 入口                                                                                                                                                               |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| CLI / 服务生命周期 / 自升级                  | `bin/keel.mjs`                                                                                                                                                     |
-| 协议类型（HTTP/WS 消息）                     | `shared/protocol.ts`（统一出口；按域拆在 `protocol-*.ts`，已从 server 上收）                                                                                       |
-| 快照/出帧/多对话并发                         | `server/core/runtime/domains/snapshots/channel.ts`                                                                                                                 |
-| 会话退役 / 喂轮                              | `server/core/runtime/session-turns.ts`、`domains/turns/gate.ts`                                                                                                    |
-| 每轮事实                                     | `server/core/runtime/domains/turns/turn-context.ts`、`contracts/turn-context.ts`                                                                                   |
-| 路径边界 / 投影 / 转录所有权                 | `server/core/runtime/path-boundary.ts`                                                                                                                             |
-| 转录打开预检（修复/悬空工具/健康索引）       | `server/core/runtime/transcript-prepare.ts`★（`transcript-scan.ts` 单遍扫描、`transcript-health-store.ts` 跨进程签名索引）                                         |
-| 安全边界（口令/Cookie/Origin）               | `server/auth-throttle.ts`                                                                                                                                          |
-| 工作区命令队列                               | `server/workspace-queue.ts`                                                                                                                                        |
-| 终端 PTY / 原生 CLI / bash 接管              | `server/terminals.ts`、`server/core/runtime/app/terminal-bash-wiring.ts`                                                                                           |
-| 子代理 / 工作树 / 过户                       | `server/core/runtime/app/subagent-settlement.ts`                                                                                                                   |
-| 通用对话投递 / 渠道会话所有权                | `server/core/runtime/conversation-delivery.ts`（过程/交互/结果信封；`plugin:*` 禁止过户）                                                                          |
-| 多端共享会话 / 输入控制权租约                | `server/core/runtime/app/shared-conversation.ts`、`server/universal/shared-seat-view.ts`                                                                           |
-| 工具开关 / 工具提示词                        | `server/core/runtime/domains/tools/`（`gating.ts` / `loadout.ts` / `presets.ts`）                                                                                  |
-| 上下文预算                                   | `server/soft-cap.ts`                                                                                                                                               |
-| 前端 HTTP                                    | `web/src/api-client.ts`                                                                                                                                            |
-| 前端状态机                                   | `web/src/state/chat/`（reducer、connection、navigation-ops）                                                                                                       |
-| 消息列表 / 虚拟窗口                          | `web/src/components/MessageList.tsx`、`web/src/features/messages/list/use-lazy-window.ts`                                                                          |
-| 终端 UI                                      | `web/src/components/TerminalPanel.tsx`、`TermXterm.tsx`                                                                                                            |
-| 侧栏排序                                     | `web/src/conversation-order.ts`                                                                                                                                    |
-| 会话行（一条会话一行）                       | `server/session-index.ts`（目录单源）、`server/session-frame.ts`（唯一出帧）、`shared/session.ts`                                                                  |
-| 跨引擎会话目录                               | `server/session-directory.ts`（无落盘索引；冷启动直读引擎存储 + `SessionFrameView` 帧聚合）                                                                        |
-| 会话驻留 / 租约 / 自动淘汰                   | `server/residency.ts`、`server/universal/resident-eviction.ts`（通用席位巡检）、`server/core/runtime/app/resident-eviction.ts`（pi 席位巡检）                      |
-| 会话树导航（/tree）                          | `server/core/runtime/domains/sessions/tree.ts`（域）、`session-tree-model.ts`（纯模型）、`leaf.ts`（叶指针复位）、`web/src/features/session-tree/`（面板 + store） |
-| 子代理血缘（父子边）                         | `server/lineage.ts`                                                                                                                                                |
-| 对话分析（分步时间线 / 工具耗时 / 指标曲线） | `web/src/conversation-analysis.ts`★（纯逻辑）、`web/src/turn-latency.ts`（首字延迟实测）、`web/src/components/AnalysisPanel.tsx`（面板）                           |
-| i18n                                         | `web/src/i18n/catalog.ts`                                                                                                                                          |
-| 真机测试组件（真服务 / 真浏览器）            | `server/testing/real-env/index.ts`（单源；详见 [§5.1](#51-真机测试组件servertestingreal-env)）                                                                     |
+| 功能                                         | 入口                                                                                                                                                                          |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| CLI / 服务生命周期 / 自升级                  | `bin/keel.mjs`                                                                                                                                                                |
+| 协议类型（HTTP/WS 消息）                     | `shared/protocol.ts`（统一出口；按域拆在 `protocol-*.ts`，已从 server 上收）                                                                                                  |
+| 快照/出帧/多对话并发                         | `server/core/runtime/domains/snapshots/channel.ts`                                                                                                                            |
+| 会话退役 / 喂轮                              | `server/core/runtime/session-turns.ts`、`domains/turns/gate.ts`                                                                                                               |
+| 每轮事实                                     | `server/core/runtime/domains/turns/turn-context.ts`、`contracts/turn-context.ts`                                                                                              |
+| 路径边界 / 投影 / 转录所有权                 | `server/core/runtime/path-boundary.ts`                                                                                                                                        |
+| 转录打开预检（修复/悬空工具/健康索引）       | `server/core/runtime/transcript-prepare.ts`★（`transcript-scan.ts` 单遍扫描、`transcript-health-store.ts` 跨进程签名索引）                                                    |
+| 安全边界（口令/Cookie/Origin）               | `server/auth-throttle.ts`                                                                                                                                                     |
+| 工作区命令队列                               | `server/workspace-queue.ts`                                                                                                                                                   |
+| 终端 PTY / 原生 CLI / bash 接管              | `server/terminals.ts`、`server/core/runtime/app/terminal-bash-wiring.ts`                                                                                                      |
+| 子代理 / 工作树 / 过户                       | `server/core/runtime/app/subagent-settlement.ts`                                                                                                                              |
+| 通用对话投递 / 渠道会话所有权                | `server/core/runtime/conversation-delivery.ts`（过程/交互/结果信封；`plugin:*` 禁止过户）                                                                                     |
+| 多端共享会话 / 输入控制权租约                | `server/core/runtime/app/shared-conversation.ts`、`server/universal/shared-seat-view.ts`                                                                                      |
+| 工具开关 / 工具提示词                        | `server/core/runtime/domains/tools/`（`gating.ts` / `loadout.ts` / `presets.ts`）                                                                                             |
+| 上下文预算                                   | `server/soft-cap.ts`                                                                                                                                                          |
+| 前端 HTTP                                    | `web/src/api-client.ts`                                                                                                                                                       |
+| 前端状态机                                   | `web/src/state/chat/`（reducer、connection、navigation-ops）                                                                                                                  |
+| 消息列表 / 虚拟窗口                          | `web/src/components/MessageList.tsx`、`web/src/features/messages/list/use-lazy-window.ts`                                                                                     |
+| 终端 UI                                      | `web/src/components/TerminalPanel.tsx`、`TermXterm.tsx`                                                                                                                       |
+| 侧栏排序                                     | `web/src/conversation-order.ts`                                                                                                                                               |
+| 会话行（一条会话一行）                       | `server/session-index.ts`（目录单源）、`server/session-frame.ts`（唯一出帧）、`shared/session.ts`                                                                             |
+| 跨引擎会话目录                               | `server/session-directory.ts`（无落盘索引；冷启动直读引擎存储 + `SessionFrameView` 帧聚合）                                                                                   |
+| 会话驻留 / 租约 / 自动淘汰                   | `server/residency.ts`、`server/universal/resident-eviction.ts`（通用席位巡检）、`server/core/runtime/app/resident-eviction.ts`（pi 席位巡检）                                 |
+| 会话树导航（/tree）                          | `server/core/runtime/domains/sessions/tree.ts`（域）、`session-tree-model.ts`（纯模型）、`leaf.ts`（叶指针复位）、`web/src/features/session-tree/`（面板 + store）            |
+| 子代理血缘（父子边）                         | `server/lineage.ts`                                                                                                                                                           |
+| 插件回收站表面（与 wire 齐平）               | `server/plugin-session-trash-ops.ts`★（跨运行时聚合）、`server/core/runtime/contracts/session-trash.ts`（端口）、`server/core/runtime/app/dispatch-handlers.ts`（运行时实现） |
+| 对话分析（分步时间线 / 工具耗时 / 指标曲线） | `web/src/conversation-analysis.ts`★（纯逻辑）、`web/src/turn-latency.ts`（首字延迟实测）、`web/src/components/AnalysisPanel.tsx`（面板）                                      |
+| i18n                                         | `web/src/i18n/catalog.ts`                                                                                                                                                     |
+| 真机测试组件（真服务 / 真浏览器）            | `server/testing/real-env/index.ts`（单源；详见 [§5.1](#51-真机测试组件servertestingreal-env)）                                                                                |
 
 ## 3. 目标结构与迁移阶段
 

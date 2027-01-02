@@ -9,6 +9,7 @@ import type {
 import type { ToolPostRequest, ToolPreRequest } from "./plugin-tool-guard.js";
 import type { MaterialBlob } from "../../../shared/protocol.js";
 import type { TurnSubmitVerdict } from "./contracts/session.js";
+import type { SessionTrashOpsPort } from "./contracts/session-trash.js";
 import type {
 	AgentEngineCapabilities,
 	BgServer,
@@ -172,6 +173,8 @@ export interface DispatchSession {
 	restoreSession?(path: string): Promise<void>;
 	purgeTrashedSession?(path: string): Promise<void>;
 	listTrashedSessions?(): Promise<void>;
+	/** #1297：插件宿主复用 wire 回收站副作用（守卫 / 运行中拒绝 / holder·pin·health 清理）。 */
+	pluginSessionTrashOps?(): SessionTrashOpsPort | undefined;
 	deleteProjectSessions?(path: string): Promise<void>;
 	renameSession(path: string, name: string): Promise<void>;
 	renameConversation(id: string, name: string): Promise<void>;
@@ -649,6 +652,9 @@ export interface EngineService {
 	pluginStopBgTask?: ((taskId: string) => boolean) | undefined;
 	onClientCwdChanged?: ((cwd: string, roots: string[]) => void) | undefined;
 	pluginClient?(): DispatchSession | undefined;
+	/** #1297：当前活跃客户端运行时的回收站运维面（插件宿主用；无活跃运行时则 undefined）。 */
+	pluginSessionTrashOps?(): SessionTrashOpsPort | undefined;
+	refreshSessions?(requestId?: string): Promise<void>;
 }
 
 export type { ProjectRunnerInfo, SessionOwnerInfo } from "./engine-service-owners.js";

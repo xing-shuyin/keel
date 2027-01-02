@@ -29,7 +29,15 @@ import { createBotChatHandlersFor } from "./bot-chat-handlers.js";
 import { createConversationDispatchHandlers } from "./conversation-handlers.js";
 import { deleteProjectSessions, deleteSession } from "./session-delete.js";
 import { getSessionTrash } from "../session-trash.js";
-import { purgeTrashedSession, pushTrashedSessions, restoreSession, trashSession } from "./session-trash-ops.js";
+import {
+	isRunningSessionHolder,
+	purgeTrashedSession,
+	pushTrashedSessions,
+	restoreSession,
+	trashSession,
+} from "./session-trash-ops.js";
+import { canDeleteSessionPath } from "../domains/sessions/index.js";
+import type { SessionTrashOpsPort } from "../contracts/session-trash.js";
 import { detachSubagent, type DetachSubagentInput } from "./subagent-detach.js";
 import { createExtraHandlers } from "./extra-handlers.js";
 import { createToolInfoHandlersFor } from "./tool-info-handlers.js";
@@ -628,6 +636,36 @@ export function createDispatchHandlers(runtime: DispatchRuntime): DispatchAssemb
 				},
 				path,
 			),
+		// #1297：插件宿主（host.sessions.trash.*）与 wire 路径共用同一套副作用，见 SessionTrashOpsPort。
+		pluginSessionTrashOps: (): SessionTrashOpsPort => {
+			const holderOf = (path: string): Conversation | undefined => {
+				const key = normalizePathKey(path);
+				return runtime.registry.list().find((conv) => {
+					const file = conv.meta.sessionFile;
+					return file !== undefined && normalizePathKey(file) === key;
+				});
+			};
+			return {
+				allows: (path: string) => canDeleteSessionPath(path, sessionDeleteBase.isAllowedPath),
+				holds: (path: string) => Boolean(holderOf(path)),
+				isRunning: (path: string) => {
+					const holder = holderOf(path);
+					return holder ? isRunningSessionHolder(sessionDeleteBase, holder) : false;
+				},
+				trash: (path, opts) => trashSession(sessionDeleteBase, path, { ...opts, silent: true }),
+				restore: (path) => restoreSession(sessionDeleteBase, path),
+				purge: async (path) => {
+					await purgeTrashedSession(
+						{
+							...sessionDeleteBase,
+							switchSessionTo: (t) => surface.entity().switchSession(t),
+						},
+						path,
+					);
+					return { ok: true };
+				},
+			};
+		},
 		listTrashedSessions: () => pushTrashedSessions(() => runtime.options.transport, sessionDeleteBase.dataDir),
 		deleteProjectSessions: (path: string) => deleteProjectSessions({ ...sessionDeleteBase }, path),
 		detachSubagent: (input: DetachSubagentInput | string) =>
