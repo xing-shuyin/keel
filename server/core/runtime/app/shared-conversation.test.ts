@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { initializeConnection } from "./connection-init.js";
 import { SharedViewerRegistry } from "./shared-conversation.js";
 import { dispatchSharedConversationMessage } from "./shared-conversation-dispatch.js";
 
@@ -288,6 +289,34 @@ describe("dispatchSharedConversationMessage：观众输入路由回宿主对话"
 		expect(h.abort).toHaveBeenCalledTimes(1);
 		expect(h.ownerRuntime.removeQueuedFor).toHaveBeenCalledWith("c-1", "followUp", "排队消息", undefined, "q-1");
 	});
+});
+
+describe("initializeConnection 的排空包装", () => {
+	it.each([false, true])(
+		"共享视图的编辑 / 重试带着目标对话 id 到达持有方，排空中拒绝（#1309，quiesced=%s）",
+		async (quiesced) => {
+			const h = makeHarness();
+			const noop = () => {};
+			const editMessage = vi.fn(async () => {});
+			const retryLast = vi.fn(async () => {});
+			Object.assign(h.handlers, { editMessage, retryLast, prompt: noop, newChat: noop, pushSettings: noop });
+			h.ownerRuntime.registry.activeConv = () => ({ id: "other" });
+			Object.assign(h.ownerRuntime, { optionalFrames: noop, pushConversations: noop, pushQuestionQueue: noop });
+			await initializeConnection({
+				runtime: h.ownerRuntime,
+				stateStore: { getGoalPrefs: noop, getSettingsSnapshot: () => ({}) },
+				faces: {},
+				emit: noop,
+				isQuiesced: () => quiesced,
+			} as never);
+			h.openViewer("browser-1");
+			const deps = { sharedViewers: h.registry, runtimes: h.runtimes };
+			dispatchSharedConversationMessage(deps, "browser-1", { type: "edit_message", messageId: "m-1", text: "改" });
+			dispatchSharedConversationMessage(deps, "browser-1", { type: "retry_last" });
+			expect(editMessage.mock.calls).toEqual(quiesced ? [] : [["m-1", "改", undefined, "c-1"]]);
+			expect(retryLast.mock.calls).toEqual(quiesced ? [] : [["c-1"]]);
+		},
+	);
 });
 
 describe("Conversation 输入控制权租约", () => {
