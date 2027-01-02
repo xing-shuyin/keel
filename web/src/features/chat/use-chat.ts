@@ -24,6 +24,9 @@ function readUiLocale(): string {
 	return currentUiLocale();
 }
 
+/** 空回收站列表的稳定引用：避免每次渲染都让 app-globals 认为字段变了。 */
+const EMPTY_TRASHED: import("../../../../shared/protocol.js").TrashedSessionItem[] = [];
+
 export function useChat() {
 	const t = useT();
 	const [chat, dispatch] = useReducer(reducer, {
@@ -351,6 +354,7 @@ export function useChat() {
 			chatUploadMaxMb: chat.settings?.chatUploadMaxMb ?? 20,
 			workspaceUploadMaxMb: chat.settings?.workspaceUploadMaxMb ?? 100,
 			folderUploadMaxMb: chat.settings?.folderUploadMaxMb ?? 32,
+			trashedSessions: chat.trashedSessions ?? EMPTY_TRASHED,
 			...(chat.state?.engineCapabilities ? { engineCapabilities: chat.state.engineCapabilities } : {}),
 		});
 	}, [
@@ -365,6 +369,7 @@ export function useChat() {
 		chat.settings?.chatUploadMaxMb,
 		chat.settings?.workspaceUploadMaxMb,
 		chat.settings?.folderUploadMaxMb,
+		chat.trashedSessions,
 		chat.state?.engineCapabilities,
 	]);
 

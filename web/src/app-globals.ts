@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import type { TrashedSessionItem } from "../../shared/protocol.js";
 import type {
 	ClientMessage,
 	ConnStatus,
@@ -47,6 +48,8 @@ export interface AppGlobals {
 	folderUploadMaxMb: number;
 	engineCapabilities: AgentEngineCapabilities;
 	engines?: EngineStatus[];
+	/** 回收站列表（单源 = useChat 的 chat.trashedSessions；侧栏回收站只读这一个字段，不再二次 useChat）。 */
+	trashedSessions: TrashedSessionItem[];
 }
 
 export const DEFAULT_APP_GLOBALS: AppGlobals = {
@@ -64,6 +67,7 @@ export const DEFAULT_APP_GLOBALS: AppGlobals = {
 	workspaceUploadMaxMb: 100,
 	folderUploadMaxMb: 32,
 	engineCapabilities: DEFAULT_ENGINE_CAPABILITIES,
+	trashedSessions: [],
 };
 
 let cached: AppGlobals = DEFAULT_APP_GLOBALS;
@@ -111,7 +115,8 @@ function same(a: AppGlobals, b: AppGlobals): boolean {
 		sameArray(a.tabs, b.tabs) &&
 		sameShallow(a.engineCapabilities, b.engineCapabilities) &&
 		sameEngines(a.engines, b.engines) &&
-		sameShallow(a.service, b.service)
+		sameShallow(a.service, b.service) &&
+		a.trashedSessions === b.trashedSessions
 	);
 }
 

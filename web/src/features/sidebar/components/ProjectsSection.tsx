@@ -49,9 +49,9 @@ import {
 	clearLastCwdIfMatches,
 	markProjectRemoved,
 	normalizeSessionPathKey,
-	useChat,
 	type WorkspaceTransitionState,
 } from "../../../use-chat";
+import { useAppField } from "../../../app-globals";
 import {
 	formatModified,
 	isPinnedRowVisible,
@@ -1061,10 +1061,12 @@ function SessionTrashList({
 	formatModified: (ts: number) => string;
 	t: ReturnType<typeof useT>;
 }) {
-	const { chat: chatState } = useChat();
+	// 回收站只读 app-globals 的 trashedSessions（单源 = 主界面的 chat.trashedSessions）。
+	// 这里绝不能再调用 useChat()：那会建立第二条同 clientId 的 WebSocket，两个连接持有不同 cwd，
+	// 共享会话切换时会交替 setAppGlobals 导致侧栏项目反复跳动，且向上翻页请求会发到错误连接（#1296）。
+	const items = useAppField("trashedSessions");
 	const [open, setOpen] = useState(false);
 	const [confirmPurge, setConfirmPurge] = useState<string | null>(null);
-	const items = chatState.trashedSessions ?? [];
 
 	return (
 		<div
