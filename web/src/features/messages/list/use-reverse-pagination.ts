@@ -85,7 +85,10 @@ export function useReversePagination({
 	}, [setAnchorLockBoth]);
 
 	const expirePrependAnchor = useCallback(() => {
-		pendingAnchorRef.current = null;
+		// #1306：超时只解除锁定，**不丢锚点**。迟到的历史页仍要按锚点补偿 ——
+		// 否则那一页会被无补偿地插到阅读位置上方（手机上直接跳数屏）。
+		// 补偿用的是锚点节点的当前位置差（restorePrependAnchor 里 `scrollTop += growth`），
+		// 所以等待期间用户自己滚动的距离不会被覆盖。
 		releaseAnchorLock();
 	}, [releaseAnchorLock]);
 

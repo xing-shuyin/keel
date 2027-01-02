@@ -161,6 +161,12 @@ export function useLazyWindow({
 	}
 	hiddenRef.current = effectiveHidden;
 
+	/** 元素（高 base → 变成 h）是否整块在视口上沿之上 —— 它变高会顶掉阅读位置，需要补偿（#1306）。 */
+	const isAboveViewportTop = useCallback((top: number, base: number, h: number, rootTop: number): boolean => {
+		if (top <= rootTop + 1) return true;
+		return Math.min(top + base, top + h) <= rootTop + 1;
+	}, []);
+
 	const boxTopOf = useCallback((el: HTMLElement): number | null => {
 		const rects = el.getClientRects();
 		if (rects.length > 0) return rects[0]!.top;
@@ -187,12 +193,15 @@ export function useLazyWindow({
 			const el = elsRef.current.get(id);
 			const root = scrollRef.current;
 			const top = el ? boxTopOf(el) : null;
+			// #1306：按**展开前**的高度判断是否在视口上方。原本用展开后的 `top + h`：
+			// 一个原本完全在视口上方的占位块展开成长正文后底边越过视口上沿，反而判成「不在上方」，
+			// 于是跳过补偿 —— 桌面端滚轮就会看到阅读位置被顶掉（实测 scrollHeight +3698 只补了 0）。
 			const aboveAnchor =
 				el !== undefined &&
 				el.dataset.lazyShown === "1" &&
 				top !== null &&
 				root !== null &&
-				top + h <= root.getBoundingClientRect().top + 1;
+				isAboveViewportTop(top, base, h, root.getBoundingClientRect().top);
 			heightMetaRef.current.set(id, { h, len: fp });
 			heightsRef.current.set(id, h);
 			const keepBottom = root !== null && stickRef?.current === true && escapedRef?.current === false;

@@ -31,6 +31,7 @@ import { reviewFoldKind } from "../goal-review-fold";
 import { useFlowStreamMode } from "../flow-mode";
 import { foldQuietItems, parseQuietScheduledPrompt, summarizeQuietActions, summarizeQuietFold } from "../quiet-fold";
 import { baseNameOf, currentOperationOf, formatFileDelta, summarizeTurn } from "../turn-activity";
+import { detectFreshCompactionId, isPrependedUpdate, type CompactionSeenState } from "../compaction-freshness";
 import { useQuietMode } from "../quiet-mode";
 import { LazyMount } from "./LazyMount";
 import { estimateMessageHeight, getPlaceholderHeight } from "../lazy-window";
@@ -542,26 +543,28 @@ export const MessageList = memo(function MessageList({
 	);
 
 	const [freshCompactionId, setFreshCompactionId] = useState<string | null>(null);
-	const compactionSeenRef = useRef<{ convId: string; ids: Set<string> } | null>(null);
+	const compactionSeenRef = useRef<CompactionSeenState | null>(null);
 	const jumpedCompactionRef = useRef<string | null>(null);
 	useEffect(() => {
 		const cur = compactionSeenRef.current;
-		if (!cur || cur.convId !== state.conversationId) {
+		if (!cur || cur.conversationId !== state.conversationId) {
 			compactionSeenRef.current = {
-				convId: state.conversationId,
+				conversationId: state.conversationId,
 				ids: new Set(state.messages.filter((m) => m.role === "compactionSummary").map((m) => m.id)),
+				firstId: state.messages[0]?.id,
 			};
 			jumpedCompactionRef.current = null;
 			setFreshCompactionId(null);
 			return;
 		}
+		// #1306：往前补历史带来的**旧**压缩摘要不能当成刚发生的压缩去跳转
+		const prepended = isPrependedUpdate(cur.firstId, state.messages);
+		const fresh = detectFreshCompactionId({ seen: cur.ids, messages: state.messages, prepended });
 		for (const m of state.messages) {
-			if (m.role === "compactionSummary" && !cur.ids.has(m.id)) {
-				cur.ids.add(m.id);
-				setFreshCompactionId(m.id);
-				break;
-			}
+			if (m.role === "compactionSummary") cur.ids.add(m.id);
 		}
+		cur.firstId = state.messages[0]?.id;
+		if (fresh) setFreshCompactionId(fresh);
 	}, [state.messages, state.conversationId]);
 	useEffect(() => {
 		if (!freshCompactionId || jumpedCompactionRef.current === freshCompactionId) return;
