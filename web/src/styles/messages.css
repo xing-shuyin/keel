@@ -966,6 +966,49 @@ span.msg-editor-hint svg {
 	transform: rotate(90deg);
 }
 
+/* #1302：一轮结束后回答下面的「N 个文件已更改 +X −Y」与未解决错误 */
+.turn-files-changed {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	margin: 2px 0 6px;
+	padding: 6px 8px;
+	border: 1px solid var(--border-soft);
+	border-radius: 8px;
+	background: var(--bg-elev1);
+	font-size: var(--fs-12);
+	color: var(--text-dim);
+}
+.turn-files-count {
+	color: var(--text-dim);
+	font-weight: 500;
+}
+.turn-file-row {
+	display: flex;
+	justify-content: space-between;
+	gap: 10px;
+	font-family: var(--mono);
+	font-size: var(--fs-11-5);
+	color: var(--text-faint);
+}
+.turn-file-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.turn-file-delta {
+	flex: none;
+	color: var(--text-dim);
+}
+.turn-activity-errors {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	margin: 2px 0 6px;
+	font-size: var(--fs-12);
+	color: var(--red);
+}
+
 .msg-collapse-btn {
 	display: inline-flex;
 	align-items: center;

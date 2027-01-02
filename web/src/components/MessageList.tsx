@@ -30,6 +30,7 @@ import { CollapsedMessage } from "./CollapsedMessage";
 import { reviewFoldKind } from "../goal-review-fold";
 import { useFlowStreamMode } from "../flow-mode";
 import { foldQuietItems, parseQuietScheduledPrompt, summarizeQuietActions, summarizeQuietFold } from "../quiet-fold";
+import { baseNameOf, currentOperationOf, formatFileDelta, summarizeTurn } from "../turn-activity";
 import { useQuietMode } from "../quiet-mode";
 import { LazyMount } from "./LazyMount";
 import { estimateMessageHeight, getPlaceholderHeight } from "../lazy-window";
@@ -376,12 +377,25 @@ export const MessageList = memo(function MessageList({
 		return insertCompactionPreviewMessages(visibleMessages, previewMessages, lastCompaction.id);
 	}, [visibleMessages, previewMessages, lastCompaction]);
 
+	// #1302：普通模式下（关闭「完整显示工具」）也把一整轮的中间步骤收成一行 ——
+	// 执行时看得到当前操作，完成后回答下面只剩「已工作 N 秒 ›」和改动的文件。
+	const activityFold = !quietActive && !toolsWrap && !searchOpen && !exportImage.open;
+
 	const clusteredItems = useMemo(() => {
 		const items = clusterMessages(displayMessages, clusterOptions);
-		if (!quietActive) return items;
+		if (!quietActive && !activityFold) return items;
 
 		return foldQuietItems(items, { toolResults });
-	}, [displayMessages, clusterOptions, quietActive, toolResults]);
+	}, [
+		displayMessages,
+		clusterOptions,
+		quietActive,
+		activityFold,
+		toolsWrap,
+		searchOpen,
+		exportImage.open,
+		toolResults,
+	]);
 
 	/** 簇皮肤水位：一旦某簇被判为「有正文」（contents），就不再退回纯工具皮肤（trail）。 */
 	const clusterSkinRef = useRef(new Map<string, true>());
@@ -722,7 +736,15 @@ export const MessageList = memo(function MessageList({
 					if (item.type === "quiet_fold") {
 						const open = quietExpanded.has(item.id);
 						const summary = summarizeQuietFold(item.messages);
-						const label = t("quietHidden", { count: summary.total });
+						const activity = activityFold ? summarizeTurn(item.messages) : null;
+						// #1302：执行中把「当前在跑什么」接在这一行上（工具名 · 操作对象），完成后只剩用时
+						const liveOperation =
+							activity && state.isStreaming && item === clusteredItems[clusteredItems.length - 1]
+								? currentOperationOf(item.messages)
+								: "";
+						const label = activity
+							? `${t("workedFor", { seconds: activity.seconds })}${liveOperation ? ` · ${liveOperation}` : ""}`
+							: t("quietHidden", { count: summary.total });
 						const actions = summarizeQuietActions(item.messages);
 						const actionSummary =
 							actions.length > 0
@@ -768,6 +790,34 @@ export const MessageList = memo(function MessageList({
 										<span>{displayLabel}</span>
 										<FiChevronRight className="quiet-fold-chevron" aria-hidden="true" />
 									</button>
+								)}
+								{activity && activity.files.length > 0 && (
+									<div className="turn-files-changed">
+										<span className="turn-files-count">
+											{t("filesChanged", { count: activity.files.length })}{" "}
+											{activity.files.reduce((sum, f) => sum + f.additions, 0) > 0
+												? `+${activity.files.reduce((sum, f) => sum + f.additions, 0)}`
+												: ""}{" "}
+											{activity.files.reduce((sum, f) => sum + f.deletions, 0) > 0
+												? `−${activity.files.reduce((sum, f) => sum + f.deletions, 0)}`
+												: ""}
+										</span>
+										{activity.files.map((f) => (
+											<span key={f.path} className="turn-file-row" title={f.path}>
+												<span className="turn-file-name">{baseNameOf(f.path)}</span>
+												<span className="turn-file-delta">{formatFileDelta(f)}</span>
+											</span>
+										))}
+									</div>
+								)}
+								{activity && activity.errors.length > 0 && (
+									<div className="turn-activity-errors">
+										{activity.errors.map((err, index) => (
+											<span key={index} className="turn-activity-error">
+												{err}
+											</span>
+										))}
+									</div>
 								)}
 								{open && (
 									<div className="turn-tools-trail">{item.messages.map((m) => renderMessageCard(m, false, true))}</div>

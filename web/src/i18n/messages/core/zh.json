@@ -2221,6 +2221,8 @@
 	"quietModeStyle": "安静模式呈现方式",
 	"quietStyleFold": "折叠行（每轮留一行，点开回看）",
 	"quietStyleZero": "零痕迹（不留占位，悬停显示入口）",
+	"workedFor": "已工作 {seconds} 秒",
+	"filesChanged": "{count} 个文件已更改",
 	"quietHidden": "已隐藏 {count} 条活动",
 	"projectTitle": "标题显示项目名",
 	"projectTitleDesc": "开启：浏览器标签页标题为「项目目录名 — keel」，切项目即时更新（多标签页开多个项目时好区分）；关闭：固定显示应用名",

@@ -53,6 +53,7 @@
 | 会话树导航（/tree）                          | `server/core/runtime/domains/sessions/tree.ts`（域）、`session-tree-model.ts`（纯模型）、`leaf.ts`（叶指针复位）、`web/src/features/session-tree/`（面板 + store）            |
 | 子代理血缘（父子边）                         | `server/lineage.ts`                                                                                                                                                           |
 | 插件回收站表面（与 wire 齐平）               | `server/plugin-session-trash-ops.ts`★（跨运行时聚合）、`server/core/runtime/contracts/session-trash.ts`（端口）、`server/core/runtime/app/dispatch-handlers.ts`（运行时实现） |
+| 一轮活动摘要（已工作 N 秒 / 改动文件 +N −N） | `web/src/turn-activity.ts`★（纯逻辑）、`web/src/components/MessageList.tsx`（收成一行 + 文件清单）                                                                            |
 | 对话分析（分步时间线 / 工具耗时 / 指标曲线） | `web/src/conversation-analysis.ts`★（纯逻辑）、`web/src/turn-latency.ts`（首字延迟实测）、`web/src/components/AnalysisPanel.tsx`（面板）                                      |
 | i18n                                         | `web/src/i18n/catalog.ts`                                                                                                                                                     |
 | 真机测试组件（真服务 / 真浏览器）            | `server/testing/real-env/index.ts`（单源；详见 [§5.1](#51-真机测试组件servertestingreal-env)）                                                                                |

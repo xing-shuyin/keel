@@ -2221,6 +2221,8 @@
 	"quietModeStyle": "Quiet mode presentation",
 	"quietStyleFold": "Fold row (one row per turn, click to review)",
 	"quietStyleZero": "Zero trace (no placeholder, entry appears on hover)",
+	"workedFor": "Worked for {seconds}s",
+	"filesChanged": "{count} files changed",
 	"quietHidden": "Hid {count} activities",
 	"projectTitle": "Show project name in title",
 	"projectTitleDesc": "On: the browser tab title becomes “<project folder> — keel” and updates when you switch projects (handy with several tabs open); Off: always show the app name",
