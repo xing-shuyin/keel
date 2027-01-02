@@ -663,7 +663,11 @@ export class CoreEngine implements EngineService {
 					: await runtime.deliverNote(parentId, text);
 			return Boolean(receipt && receipt.ok);
 		}
-		const sessionFile = await findSessionFileBySessionId(parentId, this.options.agentDir ?? this.cwd);
+		const sessionFile = await findSessionFileBySessionId(
+			parentId,
+			this.options.agentDir ?? this.cwd,
+			this.knownSessionProjectCwds(),
+		);
 		if (!sessionFile) return false;
 		const cwd = (await readCwdFromSessionHeader(sessionFile)) ?? undefined;
 		const receipt = await this.wakeConversation(parentId, text, {
@@ -682,7 +686,24 @@ export class CoreEngine implements EngineService {
 	scheduledConversationFile = (ownerId: string, convId: string) =>
 		findScheduledConversationFile(this.runtimes, ownerId, convId);
 
-	ownsSessionFile = (file: string): boolean => isInsideSessionsDir(this.options.agentDir ?? this.cwd, file);
+	ownsSessionFile = (file: string): boolean =>
+		isInsideSessionsDir(this.options.agentDir ?? this.cwd, file, this.knownSessionProjectCwds());
+
+	private knownSessionProjectCwds(): string[] {
+		const out = new Set<string>();
+		for (const runtime of this.runtimes.values()) {
+			if (runtime.cwd) out.add(runtime.cwd);
+			for (const conv of runtime.registry.list()) if (conv.meta.cwd) out.add(conv.meta.cwd);
+		}
+		for (const clientId of this.runtimes.keys()) {
+			try {
+				for (const p of this.stateStore.get(clientId).projects ?? []) {
+					if (p.path) out.add(p.path);
+				}
+			} catch {}
+		}
+		return [...out];
+	}
 	private dispatchBackgroundPageCall = (
 		req: import("../contracts/page.js").PageCallRequest,
 		signal: { aborted?: boolean },

@@ -11,12 +11,16 @@ import type {
 } from "../shared/protocol.js";
 import { isDefaultConversationTitle, sessionKeyId, sessionKeyOf } from "../shared/session.js";
 import { HistoryRoots } from "./core/runtime/app/history-roots.js";
-import { scanHistory, type HistoryEntry } from "./core/runtime/domains/history/list.js";
+import { scanHistory, scanHistoryPlan, type HistoryEntry } from "./core/runtime/domains/history/list.js";
 import { SESSION_LIST_DEFAULT } from "./core/runtime/domains/history/limit.js";
 import { normalizePathKey } from "./core/runtime/projects-schema.js";
 import { piSessionIdFromFile } from "./core/runtime/app/session-rows.js";
 import { scanSessionListInfo } from "./core/runtime/session-list-scan.js";
-import { isInsideSessionsDir, piSessionsRoot } from "./core/runtime/session-search.js";
+import {
+	collectKnownPiSessionRoots,
+	isInsideKnownPiSessionRoots,
+	piHistoryScanPlanFor,
+} from "./core/runtime/pi-session-dir.js";
 import { SessionIndex, type SessionRecord, type SessionSource } from "./session-index.js";
 import { LineageIndex } from "./lineage.js";
 import {
@@ -53,6 +57,9 @@ export interface SessionDirectoryOptions {
 	engines?: readonly EngineId[];
 
 	historyRoots?: HistoryRootResolver;
+
+	/** 已知项目 cwd（设置存储里的最近项目 + 当前运行项目），用于发现各项目的自定义 sessionDir（#1307）。 */
+	knownProjectCwds?: () => readonly string[];
 }
 
 function clipDisplayName(text: string): string {
@@ -152,6 +159,7 @@ export class SessionDirectory {
 	private readonly isSessionPinned?: (cwd: string, sessionFile: string) => boolean;
 	private readonly engines: readonly EngineId[];
 	private readonly historyRoots: HistoryRootResolver;
+	private readonly knownProjectCwds?: () => readonly string[];
 	private readonly stores = new Map<string, UniversalSessionStore>();
 
 	private readonly runningRowsByEngine = new Map<EngineId, Map<string, ConversationSummary>>();
@@ -161,11 +169,13 @@ export class SessionDirectory {
 		this.agentDir = options.agentDir;
 		this.isSessionPinned = options.isSessionPinned;
 		this.engines = options.engines ?? UNIVERSAL_SESSION_ENGINES;
+		this.knownProjectCwds = options.knownProjectCwds;
 		this.historyRoots =
 			options.historyRoots ??
 			new HistoryRoots(
 				() => this.dataDir,
 				() => "",
+				this.agentDir,
 			);
 	}
 
@@ -251,15 +261,9 @@ export class SessionDirectory {
 			}
 		}
 		try {
-			const roots: string[] = [];
-			if (this.agentDir) {
-				for (const dir of ["sessions", "bot-sessions"]) {
-					const abs = resolvePath(join(this.agentDir, dir));
-					if (existsSync(abs)) roots.push(abs);
-				}
-			}
-			const flat = piSessionsRoot();
-			if (flat && existsSync(flat) && !roots.includes(resolvePath(flat))) roots.push(resolvePath(flat));
+			const roots = this.agentDir
+				? collectKnownPiSessionRoots(this.agentDir, this.allKnownCwds()).filter((abs) => existsSync(abs))
+				: [];
 			const files = await listPiTranscriptFiles(roots, PI_SEARCH_SCAN_MAX);
 			for (const { file, mtimeMs } of files) {
 				let info;
@@ -384,14 +388,19 @@ export class SessionDirectory {
 		cwd: string,
 		limit: number,
 	): Promise<{ records: SessionRecord[]; hasMore: boolean }> {
+		const plan = piHistoryScanPlanFor(cwd, { agentDir: this.agentDir });
 		const resolved = this.historyRoots.resolveFor(cwd);
-		if (!resolved.root) return { records: [], hasMore: false };
-		const scanned = await scanHistory({
-			root: resolved.root,
-			limit,
-			scanOverscan: 4,
-			...(resolved.matchCwd ? { matchCwd: resolved.matchCwd } : {}),
-		});
+		// 若注入了自定义 historyRoots（测试或宿主定制），尊重注入值；默认走 piHistoryScanPlanFor。
+		const useInjected =
+			resolved.root !== undefined && (resolved.root !== plan.root || resolved.matchCwd !== plan.matchCwd);
+		const scanned = useInjected
+			? await scanHistory({
+					root: resolved.root!,
+					limit,
+					scanOverscan: 4,
+					...(resolved.matchCwd ? { matchCwd: resolved.matchCwd } : {}),
+				})
+			: await scanHistoryPlan(plan, { limit, scanOverscan: 4 });
 		if (scanned.skipped) return { records: [], hasMore: false };
 		return {
 			records: scanned.entries.map((entry) => piHistoryRecord(entry, this.isSessionPinned)),
@@ -401,28 +410,23 @@ export class SessionDirectory {
 
 	private isPiTranscript(path: string): boolean {
 		const abs = resolvePath(path);
-		if (this.agentDir && isInsideSessionsDir(this.agentDir, abs)) return true;
-		const flat = piSessionsRoot();
-		if (flat) {
-			const root = resolvePath(flat);
-			if (abs.startsWith(`${root}/`) || abs.startsWith(`${root}\\`)) return true;
-		}
+		if (this.agentDir) return isInsideKnownPiSessionRoots(this.agentDir, abs, this.allKnownCwds());
 		return false;
+	}
+
+	private allKnownCwds(): string[] {
+		const out = new Set<string>();
+		for (const p of this.knownProjectCwds?.() ?? []) if (p) out.add(p);
+		return [...out];
 	}
 
 	findSessionFileById(id: string): string | undefined {
 		const clean = id.replace(/\.jsonl$/i, "").trim();
 		if (!clean) return undefined;
 		const needle = `_${clean.toLowerCase()}.jsonl`;
-		const roots: string[] = [];
-		if (this.agentDir) {
-			for (const dir of ["sessions", "bot-sessions"]) {
-				const abs = resolvePath(join(this.agentDir, dir));
-				if (existsSync(abs)) roots.push(abs);
-			}
-		}
-		const flat = piSessionsRoot();
-		if (flat && existsSync(flat)) roots.push(resolvePath(flat));
+		const roots = this.agentDir
+			? collectKnownPiSessionRoots(this.agentDir, this.allKnownCwds()).filter((abs) => existsSync(abs))
+			: [];
 		const find = (dir: string, depth: number): string | undefined => {
 			let entries: Dirent[];
 			try {

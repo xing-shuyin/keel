@@ -87,6 +87,38 @@ async function scanFile(file: string, prev?: SessionListScanState): Promise<Scan
 	return { entry: entryOf(scanned.info), state: scanned.state };
 }
 
+const HEADER_CWD_CACHE_MAX = 8192;
+const headerCwdCache = new Map<string, { stamp: string; cwdKey: string }>();
+
+async function readHeaderCwdKey(file: string, size: number, mtime: number): Promise<string> {
+	const stamp = `${size}:${mtime}`;
+	const cached = headerCwdCache.get(file);
+	if (cached && cached.stamp === stamp) return cached.cwdKey;
+	let cwdKey = "";
+	let handle: fsPromises.FileHandle | undefined;
+	try {
+		handle = await fsPromises.open(file, "r");
+		const len = Math.min(size, 64 * 1024);
+		const buf = Buffer.alloc(len);
+		const { bytesRead } = await handle.read(buf, 0, len, 0);
+		const nl = buf.subarray(0, bytesRead).indexOf(0x0a);
+		const line = buf.subarray(0, nl >= 0 ? nl : bytesRead).toString("utf8");
+		const parsed: unknown = JSON.parse(line);
+		const cwd =
+			parsed && typeof parsed === "object" && typeof (parsed as { cwd?: unknown }).cwd === "string"
+				? (parsed as { cwd: string }).cwd
+				: "";
+		if (cwd) cwdKey = normalizePathKey(cwd);
+	} catch {
+		cwdKey = "";
+	} finally {
+		await handle?.close().catch(() => {});
+	}
+	if (headerCwdCache.size >= HEADER_CWD_CACHE_MAX) headerCwdCache.clear();
+	headerCwdCache.set(file, { stamp, cwdKey });
+	return cwdKey;
+}
+
 export async function scanHistory(input: ScanHistoryInput): Promise<ScanHistoryResult> {
 	const states = new Map<string, SessionListScanState>();
 	let names: string[];
@@ -111,10 +143,15 @@ export async function scanHistory(input: ScanHistoryInput): Promise<ScanHistoryR
 		}),
 	);
 	const hidden = input.hiddenFiles;
-	const listed = metas.filter(
+	const matchKey = input.matchCwd ? normalizePathKey(input.matchCwd) : "";
+	const baseListed = metas.filter(
 		(m): m is { file: string; mtime: number; size: number } =>
 			m !== null && !(hidden?.size && hidden.has(normalizePathKey(m.file))),
 	);
+	const matchCwds = matchKey
+		? await mapSessionsConcurrent(baseListed, (m) => readHeaderCwdKey(m.file, m.size, m.mtime), 32)
+		: [];
+	const listed = matchKey ? baseListed.filter((_, i) => matchCwds[i] === matchKey) : baseListed;
 	listed.sort((a, b) => b.mtime - a.mtime);
 	const wanted =
 		input.limit === undefined
@@ -134,7 +171,6 @@ export async function scanHistory(input: ScanHistoryInput): Promise<ScanHistoryR
 		states.set(item.entry.sessionFile, item.state);
 	}
 
-	const matchKey = input.matchCwd ? normalizePathKey(input.matchCwd) : "";
 	const visibleEntries = hidden?.size
 		? entries.filter(
 				(entry) => !(entry.subagentParentSessionFile && hidden.has(normalizePathKey(entry.subagentParentSessionFile))),
@@ -249,4 +285,47 @@ export async function scanHistory(input: ScanHistoryInput): Promise<ScanHistoryR
 		} catch {}
 	}
 	return { entries: finalEntries, states, total, skipped: false };
+}
+
+/** 扫描自定义 sessionDir（可能带 legacy 子目录补充根）并合并去重，统一按 updatedAt 排序。 */
+export async function scanHistoryPlan(
+	plan: { root?: string; matchCwd?: string; extraRoots?: readonly string[] },
+	base: Omit<ScanHistoryInput, "root" | "matchCwd"> & { matchCwd?: string },
+): Promise<ScanHistoryResult> {
+	const rootList: Array<{ root: string; matchCwd?: string }> = [];
+	if (plan.root) rootList.push({ root: plan.root, ...(plan.matchCwd ? { matchCwd: plan.matchCwd } : {}) });
+	for (const extra of plan.extraRoots ?? []) {
+		if (!extra) continue;
+		const matchCwd = base.matchCwd ?? plan.matchCwd;
+		rootList.push({ root: extra, ...(matchCwd ? { matchCwd } : {}) });
+	}
+	if (rootList.length === 0) return { entries: [], states: new Map(), total: 0, skipped: true };
+	if (rootList.length === 1) {
+		const single = rootList[0]!;
+		const { matchCwd: baseMatch, ...rest } = base;
+		const matchCwd = single.matchCwd ?? baseMatch;
+		return scanHistory({ ...rest, root: single.root, ...(matchCwd ? { matchCwd } : {}) });
+	}
+	const byFile = new Map<string, HistoryEntry>();
+	const states = new Map<string, SessionListScanState>();
+	let total = 0;
+	let anyOk = false;
+	for (const item of rootList) {
+		const { matchCwd: baseMatch, ...rest } = base;
+		const matchCwd = item.matchCwd ?? baseMatch;
+		const res = await scanHistory({
+			...rest,
+			root: item.root,
+			...(matchCwd ? { matchCwd } : {}),
+		});
+		if (!res.skipped) anyOk = true;
+		total += res.total;
+		for (const e of res.entries) byFile.set(normalizePathKey(e.sessionFile), e);
+		for (const [k, v] of res.states) states.set(k, v);
+	}
+	const entries = [...byFile.values()].sort((a, b) =>
+		a.updatedAt === b.updatedAt ? compareText(a.sessionFile, b.sessionFile) : b.updatedAt - a.updatedAt,
+	);
+	const capped = base.limit === undefined ? entries : entries.slice(0, Math.max(0, Math.floor(base.limit)));
+	return { entries: capped, states, total: Math.max(total, entries.length), skipped: !anyOk };
 }

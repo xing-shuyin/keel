@@ -8,7 +8,7 @@ import { isRunKind } from "../kernel/conversation/index.js";
 import { piSessionIdFromFile } from "./session-rows.js";
 import { conversationHasContent } from "./conversation-content.js";
 import { findMostRecentSessionFileFast } from "../session-parser.js";
-import { resolveWorkspaceSessionDir } from "../remote-workspace.js";
+import { piHistoryScanPlanFor } from "../pi-session-dir.js";
 
 export interface ElsewhereDeps {
 	runtimes: ReadonlyMap<string, ClientRuntime>;
@@ -227,8 +227,10 @@ export async function checkHeldSessionNotice(
 ): Promise<ServerMessage | undefined> {
 	if (runtimes.size === 0 || isOrphanAdoptionExcludedClientId(clientId)) return undefined;
 	try {
-		const sessionBaseDir = resolveWorkspaceSessionDir(agentDir, cwd);
-		const recentPath = await findMostRecentSessionFileFast(sessionBaseDir, cwd);
+		if (cwd.startsWith("ssh://")) return undefined;
+		const sessionDir = piHistoryScanPlanFor(cwd, { agentDir }).root;
+		if (!sessionDir) return undefined;
+		const recentPath = await findMostRecentSessionFileFast(sessionDir, cwd);
 		const recent = recentPath ? resolve(recentPath) : undefined;
 		const owner = recent ? findSessionOwner(runtimes, sockets, recent, clientId) : null;
 		if (!owner || (!owner.connected && !owner.isStreaming)) return undefined;

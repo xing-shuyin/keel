@@ -420,6 +420,7 @@ export function createDispatchHandlers(runtime: DispatchRuntime): DispatchAssemb
 		historyState: () => runtime.historyState(),
 
 		historyScanFor: (cwd?: string) => runtime.historyScanFor(cwd),
+		historyExtraRootsFor: (cwd?: string) => runtime.historyExtraRootsFor(cwd),
 		createBlankConversation: () => {
 			runtime.createConversation();
 			runtime.pushConversations();

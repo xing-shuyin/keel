@@ -1,5 +1,5 @@
 import { stat } from "node:fs/promises";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import {
 	createAgentSessionFromServices,
 	createAgentSessionServices,
@@ -14,6 +14,7 @@ import { prepareTranscriptForOpen } from "../../transcript-prepare.js";
 import { calibrateSessionLeaf } from "../../session-branch.js";
 import { conversationTitle } from "../../agent-formatters.js";
 import { isRemoteWorkspaceUri } from "../../remote-workspace.js";
+import { customSessionDirForSessionFile, resolvePiSessionDir } from "../../pi-session-dir.js";
 import type { TurnCapableSession } from "../../contracts/session.js";
 import type { TranscriptPlacement } from "../../contracts/transcript.js";
 import type { PromptRenderBinding } from "../../contracts/prompt-render.js";
@@ -95,17 +96,16 @@ async function openSessionManager(
 	placement: TranscriptPlacement | undefined,
 	sessionId: string | undefined,
 	dataDir: string | undefined,
+	agentDir: string,
 ): Promise<SessionManager> {
 	if (sessionFile === undefined) {
 		const options = sessionId ? { id: sessionId } : undefined;
 
 		if (placement?.kind === "memory") return SessionManager.inMemory(cwd, options);
-		const sessionDir = placement?.kind === "dir" ? placement.dir : undefined;
+		const explicitDir = placement?.kind === "dir" ? placement.dir : undefined;
+		// #1307：显式 placement.dir（bot / 子代理 / 调用方指定）优先；否则与 pi CLI 一致解析 sessionDir。
+		const sessionDir = explicitDir || resolvePiSessionDir(cwd, { agentDir });
 		if (sessionDir) {
-			const { mkdirSync } = await import("node:fs");
-			try {
-				mkdirSync(sessionDir, { recursive: true });
-			} catch {}
 			return SessionManager.create(cwd, sessionDir, options);
 		}
 		return SessionManager.create(cwd, undefined, options);
@@ -115,7 +115,9 @@ async function openSessionManager(
 
 	assertSupportedTranscriptVersion(sessionFile);
 	await prepareTranscriptForOpen(sessionFile, "generic", dataDir);
-	const manager = await openSessionManagerAsync(sessionFile);
+	// #1307：固定已有转录所在目录为非默认 customSessionDir，使会话内 /new、fork、clone 不再跳回全局默认目录。
+	const customDir = customSessionDirForSessionFile(dirname(sessionFile), cwd, agentDir);
+	const manager = await openSessionManagerAsync(sessionFile, customDir);
 
 	calibrateSessionLeaf(manager);
 	return manager;
@@ -150,7 +152,7 @@ export async function openTurnSession(opts: OpenSessionOptions): Promise<OpenedS
 
 	let manager: SessionManager;
 	try {
-		manager = await openSessionManager(cwd, sessionFile, opts.placement, opts.sessionId, opts.dataDir);
+		manager = await openSessionManager(cwd, sessionFile, opts.placement, opts.sessionId, opts.dataDir, agentDir);
 	} catch (error) {
 		throw new OpenSessionError("open-transcript", cwd, sessionFile, error);
 	}

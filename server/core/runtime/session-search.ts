@@ -1,12 +1,13 @@
 import * as fsPromises from "node:fs/promises";
 import { StringDecoder } from "node:string_decoder";
-import { basename, join, resolve, sep } from "node:path";
+import { basename, join, resolve } from "node:path";
 import type { SessionInfo } from "@earendil-works/pi-coding-agent";
 import type { MessageAnchor } from "../../../shared/protocol.js";
 import { sessionLines, mapSessionsConcurrent } from "./session-scan.js";
 import { isVisibleOnBranch, selectSessionBranch } from "./session-projection.js";
 import { restoreWorkspaceUriFromSessionDir } from "./remote-workspace.js";
 import { isValidSessionIdShape } from "./session-id-shape.js";
+import { collectKnownPiSessionRoots, isInsideKnownPiSessionRoots } from "./pi-session-dir.js";
 export { mapSessionsConcurrent } from "./session-scan.js";
 
 export const MAX_TRANSCRIPT_SCAN_BYTES = 16 * 1024 * 1024;
@@ -155,22 +156,19 @@ export function piSessionsRoot(): string | undefined {
 	return process.env.PI_CODING_AGENT_SESSION_DIR || undefined;
 }
 
-export function isInsideSessionsDir(agentDir: string, targetPath: string): boolean {
-	const fold = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
-	const abs = fold(resolve(targetPath));
-	const roots = [fold(resolve(agentDir, "sessions")), fold(resolve(agentDir, "bot-sessions"))];
-	const extra = piSessionsRoot();
-	if (extra) roots.push(fold(resolve(extra)));
-	return roots.some((root) => abs.startsWith(root + sep));
+export function isInsideSessionsDir(agentDir: string, targetPath: string, extraCwds: Iterable<string> = []): boolean {
+	return isInsideKnownPiSessionRoots(agentDir, targetPath, extraCwds);
 }
 
-export async function findSessionFileBySessionId(sessionId: string, agentDir: string): Promise<string | undefined> {
+export async function findSessionFileBySessionId(
+	sessionId: string,
+	agentDir: string,
+	cwds: Iterable<string> = [],
+): Promise<string | undefined> {
 	const raw = String(sessionId ?? "").trim();
 	if (!isValidSessionIdShape(raw)) return undefined;
 	const suffix = `_${raw.toLowerCase()}.jsonl`;
-	const roots = [join(agentDir, "sessions"), join(agentDir, "bot-sessions")];
-	const extra = piSessionsRoot();
-	if (extra) roots.push(extra);
+	const roots = collectKnownPiSessionRoots(agentDir, cwds);
 	const pickNewest = async (paths: string[]): Promise<string | undefined> => {
 		let best: { path: string; mtimeMs: number } | undefined;
 		for (const p of paths) {

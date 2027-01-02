@@ -480,8 +480,10 @@ export function assembleClient(ctx: ClientAssemblyContext): {
 			ctx.notifyPluginModelChange(clientId, conversationId);
 		},
 		terminalManagerFor: (conversationId) => terminalHost.managerFor(conversationId, cwd),
-		isAllowedPath: (target) => isInsideSessionsDir(options.agentDir ?? cwd, target),
+		isAllowedPath: (target) =>
+			isInsideSessionsDir(options.agentDir ?? cwd, target, knownProjectCwdsForSessions(stateStore, clientId, runtime)),
 		agentDir: options.agentDir ?? cwd,
+		projectCwds: () => knownProjectCwdsForSessions(stateStore, clientId, runtime),
 		hasQuestionOf: (cid) => askWaiter.pendingForSnapshot(cid).length > 0,
 		elsewhere: () => ctx.listExternalRunning(runtime.clientId),
 		getQueuedQuestions: () => collectQueuedQuestions(ctx.runtimes, ctx.askWaiters, runtime.clientId),
@@ -586,4 +588,19 @@ export function assembleClient(ctx: ClientAssemblyContext): {
 	subagents = faces.subagents;
 
 	return { runtime, faces, sessions, deliver };
+}
+
+/** 会话安全边界与按 id 查找共用的项目 cwd 集合（当前项目 + 已知项目列表 + 运行中对话所属项目）。 */
+function knownProjectCwdsForSessions(
+	stateStore: SettingsStorePort,
+	clientId: string,
+	runtime: ClientRuntime,
+): string[] {
+	const out = new Set<string>();
+	if (runtime.cwd) out.add(runtime.cwd);
+	try {
+		for (const p of stateStore.get(clientId).projects ?? []) if (p.path) out.add(p.path);
+	} catch {}
+	for (const conv of runtime.registry.list()) if (conv.meta.cwd) out.add(conv.meta.cwd);
+	return [...out];
 }

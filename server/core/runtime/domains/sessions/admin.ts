@@ -1,5 +1,6 @@
 import { unlink } from "node:fs/promises";
-import { isInsideRoots } from "../../path-boundary.js";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { isInsideKnownPiSessionRoots } from "../../pi-session-dir.js";
 import type { ConversationId } from "../../contracts/ids.js";
 import {
 	type Conversation,
@@ -52,13 +53,8 @@ export interface DismissConversationResult {
 	closedSubagents: string[];
 }
 
-function sessionsRootsFromEnv(): string[] {
-	const root = process.env.PI_CODING_AGENT_SESSION_DIR?.trim();
-	return root ? [root] : [];
-}
-
 function defaultIsAllowedPath(path: string): boolean {
-	return isInsideRoots(path, sessionsRootsFromEnv());
+	return isInsideKnownPiSessionRoots(getAgentDir(), path);
 }
 
 export function canDeleteSessionPath(path: string, isAllowedPath?: (path: string) => boolean): boolean {

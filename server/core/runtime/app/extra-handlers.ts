@@ -10,7 +10,7 @@ import { PI_AGENT_PRESETS, PI_PERMISSION_OPTIONS } from "../../../../shared/tool
 import { DEFAULT_PERMISSION_PRESET } from "../domains/tools/index.js";
 import {
 	applySessionListLimit,
-	scanHistory,
+	scanHistoryPlan,
 	sessionSummaryOf,
 	type HistoryEntry,
 	type SessionListLimits,
@@ -30,6 +30,7 @@ export interface ExtraHandlerRuntime {
 	readonly cwd: string;
 
 	historyScanFor(targetCwd?: string): { root?: string; matchCwd?: string };
+	historyExtraRootsFor?(targetCwd?: string): readonly string[];
 
 	historyState(): ReadonlyMap<string, SessionListScanState>;
 
@@ -136,11 +137,11 @@ export function createExtraHandlers(runtime: ExtraHandlerRuntime, frames: () => 
 				reply(true, []);
 				return;
 			}
-			const scanned = await scanHistory({
-				root,
-				state: runtime.historyState(),
-				...(matchCwd ? { matchCwd } : {}),
-			});
+			const extraRoots = runtime.historyExtraRootsFor?.() ?? [];
+			const scanned = await scanHistoryPlan(
+				{ root, ...(matchCwd ? { matchCwd } : {}), extraRoots },
+				{ state: runtime.historyState() },
+			);
 			controller.signal.throwIfAborted();
 			const matched = await searchSessions(scanned.entries.map(searchableOf), q, { signal: controller.signal });
 			const byFile = new Map(scanned.entries.map((entry) => [entry.sessionFile, entry]));

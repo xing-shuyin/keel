@@ -34,6 +34,7 @@ import { createWorkspaceSwitcher } from "../domains/sessions/workspace.js";
 import { findMostRecentSessionFileFast } from "../session-parser.js";
 import { resolveWorkspaceSessionDir } from "../remote-workspace.js";
 import { findSessionFileBySessionId, isInsideSessionsDir } from "../session-search.js";
+import { piDefaultSessionDirForCwd, resolvePiSessionDir } from "../pi-session-dir.js";
 import { findTurnBaseEntryId, resolveEntry, undeletedContextEntries } from "../domains/turns/entries.js";
 import { createSandboxHandlers, type SandboxHandlers } from "../domains/sandbox/index.js";
 import type { SessionRegistry } from "./session-registry.js";
@@ -87,6 +88,7 @@ export interface SessionSurfaceOptions {
 	isAllowedPath?(path: string): boolean;
 
 	agentDir?: string;
+	projectCwds?(): Iterable<string>;
 	notice(level: "info" | "warning" | "error", text: string, textEn: string): void;
 
 	emit?(msg: ServerMessage): void;
@@ -328,7 +330,14 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
 				!isUnattendedClientId(options.clientId) &&
 				store.getSettingsSnapshot(options.clientId).openRecentSessionOnProjectSwitch === true,
 
-			mostRecentSession: (cwd) => findMostRecentSessionFileFast(resolveWorkspaceSessionDir(store.dataDir, cwd), cwd),
+			mostRecentSession: (cwd) => {
+				const target = cwd || options.cwd();
+				if (target.startsWith("ssh://")) {
+					return findMostRecentSessionFileFast(resolveWorkspaceSessionDir(store.dataDir, target), target);
+				}
+				const dir = resolvePiSessionDir(target) ?? piDefaultSessionDirForCwd(target, options.agentDir || undefined);
+				return findMostRecentSessionFileFast(dir, target);
+			},
 			...(options.findSessionOwner ? { sessionOwner: options.findSessionOwner } : {}),
 			notice: options.notice,
 			...(options.progress ? { progress: options.progress } : {}),
@@ -374,8 +383,9 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
 				...(options.isAllowedPath ? { isAllowedPath: options.isAllowedPath } : {}),
 				resolveSessionPathById: async (sessionId) => {
 					const agentDir = options.agentDir || options.cwd();
-					const file = await findSessionFileBySessionId(sessionId, agentDir);
-					if (!file || !isInsideSessionsDir(agentDir, file)) return undefined;
+					const cwds = options.projectCwds?.() ?? [];
+					const file = await findSessionFileBySessionId(sessionId, agentDir, cwds);
+					if (!file || !isInsideSessionsDir(agentDir, file, cwds)) return undefined;
 					if (options.isAllowedPath && !options.isAllowedPath(file)) return undefined;
 					return file;
 				},

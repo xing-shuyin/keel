@@ -20,6 +20,7 @@ pi 编码智能体（`@earendil-works/pi-coding-agent` SDK）的 Web 聊天界�
 | 快照驱动 / 出帧闸 / 协议单源 / 多对话并发 | `server/core/runtime/domains/snapshots/channel.ts`★（`server/snapshot-channel.ts` 只是 re-export） |
 | 侧栏排序 / 置顶 / 行归属与身份 | `web/src/conversation-order.ts`★ |
 | **会话行 / 驻留 / 血缘**（一条会话一行） | `server/session-index.ts`★ · `server/residency.ts` · `server/lineage.ts` · `server/session-frame.ts` |
+| **Pi 会话目录（`sessionDir` 读写一致）** | `server/core/runtime/pi-session-dir.ts`★ |
 | **会话树导航（/tree）** | `server/core/runtime/domains/sessions/tree.ts`★ · `session-tree-model.ts` · `leaf.ts` |
 | 转录打开预检（修复 / 悬空工具调用 / 跨进程健康索引） | `server/core/runtime/transcript-prepare.ts`★ · `transcript-scan.ts` · `transcript-health-store.ts` |
 | 安全边界（loopback/Origin/Cookie/appUrl/口令） | `server/auth-throttle.ts`★ |

@@ -1,5 +1,5 @@
 import { rmSync, statSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import type {
 	NativeCliLaunch,
@@ -10,6 +10,7 @@ import type {
 } from "./core/runtime/contracts/native-cli.js";
 import { defaultNativeCliTitle } from "./core/runtime/domains/native-cli/title.js";
 import { openSessionManagerAsync } from "./core/runtime/session-open.js";
+import { customSessionDirForSessionFile, resolvePiSessionDir } from "./core/runtime/pi-session-dir.js";
 import {
 	isDefaultNativeCliTitle,
 	persistNativeCliConfig,
@@ -156,7 +157,10 @@ export class NativeCliHost {
 		const terminals = this.terminalsFor(input.conversationId, cwd);
 		const terminalId = `cli-${input.conversationId}`;
 
-		const manager = SessionManager.create(resolveWorkspaceSessionDir(this.options.dataDir, cwd));
+		const baseDir = resolveWorkspaceSessionDir(this.options.dataDir, cwd);
+		const manager = cwd.startsWith("ssh://")
+			? SessionManager.create(baseDir)
+			: SessionManager.create(baseDir, resolvePiSessionDir(baseDir));
 		const binding = resolveNativeCliBinding({ config, cwd, session: manager });
 		const entry: CliEntry = {
 			conversationId: input.conversationId,
@@ -189,7 +193,10 @@ export class NativeCliHost {
 	}
 
 	async restore(input: NativeCliRestore): Promise<NativeCliRestored | undefined> {
-		const manager = await openSessionManagerAsync(input.sessionFile);
+		const manager = await openSessionManagerAsync(
+			input.sessionFile,
+			customSessionDirForSessionFile(dirname(input.sessionFile), input.cwd),
+		);
 		const rawConfig = readNativeCliConfig(manager);
 		if (!rawConfig) return undefined;
 		const config = validateNativeCliConfig(rawConfig);

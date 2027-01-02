@@ -33,7 +33,7 @@ import type { SessionListScanState } from "../session-list-scan.js";
 import { join } from "node:path";
 import { CoreEngineNotReadyError } from "../contracts/core-engine-errors.js";
 import { ClientTurnLifecycle } from "./turn-lifecycle.js";
-import { HistoryRoots } from "./history-roots.js";
+import { HistoryRoots, historyPlanExtraRoots } from "./history-roots.js";
 import { normalizePathKey } from "../projects-schema.js";
 import { projectConversationView } from "./conversation-view.js";
 import { deliverStructuredNote, type NoteDeliveryReceipt, type NoteStructured } from "./note-delivery.js";
@@ -98,6 +98,7 @@ export class ClientRuntime {
 		this.historyRoots = new HistoryRoots(
 			() => options.stateStore?.()?.dataDir,
 			() => this.workspaceCwd,
+			() => options.agentDir,
 		);
 		this.drafts =
 			options.drafts ??
@@ -232,6 +233,7 @@ export class ClientRuntime {
 				: {}),
 			...(this.options.isAllowedPath ? { isAllowedPath: this.options.isAllowedPath } : {}),
 			...(this.options.agentDir ? { agentDir: this.options.agentDir } : {}),
+			...(this.options.projectCwds ? { projectCwds: this.options.projectCwds } : {}),
 			...(this.options.hasQuestionOf ? { hasQuestionOf: this.options.hasQuestionOf } : {}),
 			hasExternalSubagentChild: this.options.hasExternalSubagentChild,
 			...(this.options.findSessionOwner ? { findSessionOwner: this.options.findSessionOwner } : {}),
@@ -326,7 +328,12 @@ export class ClientRuntime {
 	historyRootFor(targetCwd: string): string | undefined {
 		return this.historyRoots.rootFor(targetCwd);
 	}
-	/** 历史扫描面（根 + 扁平根时的归属过滤）；`targetCwd` 缺省 = 当前项目。 */
+	/** 主历史根之外的补充根（如开启自定义 sessionDir 后仍在默认目录的旧历史）。 */
+	historyExtraRootsFor(targetCwd?: string): readonly string[] {
+		return historyPlanExtraRoots(targetCwd ?? this.workspaceCwd, this.options.agentDir);
+	}
+
+	/** 历史扫描面（根 + 扁平自定义目录时的归属过滤）；`targetCwd` 缺省 = 当前项目。 */
 	historyScanFor(targetCwd?: string): { root?: string; matchCwd?: string } {
 		return this.historyRoots.resolveFor(targetCwd ?? this.workspaceCwd);
 	}

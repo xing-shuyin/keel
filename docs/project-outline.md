@@ -48,6 +48,7 @@
 | 终端 UI                                      | `web/src/components/TerminalPanel.tsx`、`TermXterm.tsx`                                                                                                                       |
 | 侧栏排序                                     | `web/src/conversation-order.ts`                                                                                                                                               |
 | 会话行（一条会话一行）                       | `server/session-index.ts`（目录单源）、`server/session-frame.ts`（唯一出帧）、`shared/session.ts`                                                                             |
+| Pi sessionDir 目录解析（#1307）              | `server/core/runtime/pi-session-dir.ts`★（env > 项目 .pi/settings.json > 全局 settings.json；写/列/找/删/resume 共用）                                                        |
 | 跨引擎会话目录                               | `server/session-directory.ts`（无落盘索引；冷启动直读引擎存储 + `SessionFrameView` 帧聚合）                                                                                   |
 | 会话驻留 / 租约 / 自动淘汰                   | `server/residency.ts`、`server/universal/resident-eviction.ts`（通用席位巡检）、`server/core/runtime/app/resident-eviction.ts`（pi 席位巡检）                                 |
 | 会话树导航（/tree）                          | `server/core/runtime/domains/sessions/tree.ts`（域）、`session-tree-model.ts`（纯模型）、`leaf.ts`（叶指针复位）、`web/src/features/session-tree/`（面板 + store）            |

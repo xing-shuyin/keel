@@ -69,6 +69,7 @@ export interface ClientRuntimeOptions extends GoalHostPorts {
 
 	presetTranscript?: () => PresetTranscriptPort | undefined;
 	isAllowedPath?(path: string): boolean;
+	projectCwds?(): Iterable<string>;
 	agentDir?: string;
 
 	persistSessionTitle?(sessionFile: string, title: string): Promise<SessionTitleResult> | SessionTitleResult;
@@ -209,6 +210,7 @@ export interface DispatchRuntime {
 	historyRootFor(cwd: string): string | undefined;
 
 	historyScanFor(targetCwd?: string): { root?: string; matchCwd?: string };
+	historyExtraRootsFor(targetCwd?: string): readonly string[];
 	historyState(): ReadonlyMap<string, SessionListScanState>;
 
 	rebindFrames(): {

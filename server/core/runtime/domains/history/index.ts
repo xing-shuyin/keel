@@ -1,4 +1,10 @@
-export { scanHistory, type HistoryEntry, type ScanHistoryInput, type ScanHistoryResult } from "./list.js";
+export {
+	scanHistory,
+	scanHistoryPlan,
+	type HistoryEntry,
+	type ScanHistoryInput,
+	type ScanHistoryResult,
+} from "./list.js";
 export {
 	applySessionListLimit,
 	SESSION_LIST_DEFAULT,

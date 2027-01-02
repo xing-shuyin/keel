@@ -3,7 +3,7 @@ import type { ServerMessage } from "../../../../shared/protocol.js";
 import type { TransportPort } from "../contracts/ports.js";
 import type { Conversation, ConversationRegistry } from "../kernel/conversation/index.js";
 import { isRunKind } from "../kernel/conversation/index.js";
-import { scanHistory } from "../domains/history/index.js";
+import { scanHistory, scanHistoryPlan } from "../domains/history/index.js";
 import { canDeleteSessionPath, deleteSessionFile, dismissConversation } from "../domains/sessions/index.js";
 import { readCwdFromSessionHeader } from "../session-search.js";
 import { normalizePathKey } from "../projects-schema.js";
@@ -14,6 +14,7 @@ export interface DeleteSessionDeps {
 	transport(): TransportPort;
 
 	historyScanFor(targetCwd?: string): { root?: string; matchCwd?: string };
+	historyExtraRootsFor?(targetCwd?: string): readonly string[];
 
 	historyState(): Parameters<typeof scanHistory>[0]["state"];
 
@@ -51,12 +52,14 @@ async function nextSessionAfterDeleting(deps: DeleteSessionDeps, deleted: string
 				.ready()
 				.catch(() => {});
 		const hidden = deps.hiddenFiles?.() ?? (deps.dataDir ? getSessionTrash(deps.dataDir).hiddenFileKeys() : undefined);
-		const scanned = await scanHistory({
-			root,
-			state: deps.historyState(),
-			...(matchCwd ? { matchCwd } : {}),
-			...(hidden?.size ? { hiddenFiles: hidden } : {}),
-		});
+		const extraRoots = deps.historyExtraRootsFor?.() ?? [];
+		const scanned = await scanHistoryPlan(
+			{ root, ...(matchCwd ? { matchCwd } : {}), extraRoots },
+			{
+				state: deps.historyState(),
+				...(hidden?.size ? { hiddenFiles: hidden } : {}),
+			},
+		);
 		return scanned.entries
 			.filter((entry) => !samefile(entry.sessionFile, deleted))
 			.sort((a, b) => b.updatedAt - a.updatedAt)[0]?.sessionFile;
@@ -238,7 +241,11 @@ export async function deleteProjectSessions(deps: DeleteProjectSessionsDeps, pro
 	let deletedCount = 0;
 	if (root) {
 		try {
-			const scanned = await scanHistory({ root, state: deps.historyState(), ...(matchCwd ? { matchCwd } : {}) });
+			const extraRoots = deps.historyExtraRootsFor?.(projectCwd) ?? [];
+			const scanned = await scanHistoryPlan(
+				{ root, ...(matchCwd ? { matchCwd } : {}), extraRoots },
+				{ state: deps.historyState() },
+			);
 			for (const entry of scanned.entries) {
 				if (protectedFiles.has(normalizePathKey(entry.sessionFile))) continue;
 				const result = await deleteSessionFile({

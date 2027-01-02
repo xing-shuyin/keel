@@ -3,7 +3,7 @@ import type { SessionSummary } from "../../../../../shared/protocol.js";
 import type { ConversationKind } from "../../kernel/conversation/index.js";
 import type { NativeCliConversation } from "../../../../../shared/protocol.js";
 import type { TransportPort } from "../../contracts/ports.js";
-import { scanHistory, type HistoryEntry } from "./list.js";
+import { scanHistoryPlan, type HistoryEntry } from "./list.js";
 
 export interface RefreshSessionsInput {
 	root: string;
@@ -18,6 +18,7 @@ export interface RefreshSessionsInput {
 	scanOverscan?: number;
 
 	hiddenFiles?: ReadonlySet<string>;
+	extraRoots?: readonly string[];
 
 	isCurrent?(): boolean;
 }
@@ -60,14 +61,17 @@ export function sessionSummaryOf(
 }
 
 export async function refreshSessions(input: RefreshSessionsInput): Promise<RefreshSessionsResult> {
-	const scanned = await scanHistory({
-		root: input.root,
-		state: input.state,
-		limit: input.limit,
-		...(input.scanOverscan !== undefined ? { scanOverscan: input.scanOverscan } : {}),
-		...(input.matchCwd ? { matchCwd: input.matchCwd } : {}),
-		...(input.hiddenFiles?.size ? { hiddenFiles: input.hiddenFiles } : {}),
-	});
+	const scanned = await scanHistoryPlan(
+		{ root: input.root, ...(input.matchCwd ? { matchCwd: input.matchCwd } : {}), extraRoots: input.extraRoots },
+
+		{
+			state: input.state,
+			limit: input.limit,
+			...(input.scanOverscan !== undefined ? { scanOverscan: input.scanOverscan } : {}),
+			...(input.matchCwd ? { matchCwd: input.matchCwd } : {}),
+			...(input.hiddenFiles ? { hiddenFiles: input.hiddenFiles } : {}),
+		},
+	);
 
 	const sent = !scanned.skipped && !input.transport.isClosed() && (input.isCurrent?.() ?? true);
 

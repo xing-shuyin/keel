@@ -103,21 +103,22 @@ type SessionManagerCtor = new (
 	preloadedFileEntries: unknown[],
 ) => SessionManager;
 
-export async function openSessionManagerAsync(path: string): Promise<SessionManager> {
+export async function openSessionManagerAsync(path: string, customSessionDir?: string): Promise<SessionManager> {
 	const resolvedPath = resolve(path);
 	assertSupportedTranscriptVersion(resolvedPath);
-	if (process.env.KEEL_ASYNC_SESSION_OPEN === "0") return SessionManager.open(resolvedPath);
+	const targetSessionDir = customSessionDir ?? dirname(resolvedPath);
+	if (process.env.KEEL_ASYNC_SESSION_OPEN === "0") return SessionManager.open(resolvedPath, targetSessionDir);
 	let raw: string;
 	try {
 		raw = await fsPromises.readFile(resolvedPath, "utf8");
 	} catch {
-		return SessionManager.open(resolvedPath);
+		return SessionManager.open(resolvedPath, targetSessionDir);
 	}
 	const { entries, tail } = await parseJsonlSliced(raw);
 	const header = entries[0];
 	assertSupportedTranscriptHeader(header, resolvedPath);
 	if (!header || header.type !== "session" || typeof header.id !== "string") {
-		return SessionManager.open(resolvedPath);
+		return SessionManager.open(resolvedPath, targetSessionDir);
 	}
 	try {
 		if (tail) {
@@ -128,21 +129,21 @@ export async function openSessionManagerAsync(path: string): Promise<SessionMana
 			} catch {
 				unchanged = false;
 			}
-			if (!unchanged) return SessionManager.open(resolvedPath);
+			if (!unchanged) return SessionManager.open(resolvedPath, targetSessionDir);
 			await fsPromises.appendFile(resolvedPath, "\n");
 		}
 		const cwd = typeof header.cwd === "string" ? header.cwd : process.cwd();
 		const Ctor = SessionManager as unknown as SessionManagerCtor;
-		const manager = new Ctor(cwd, dirname(resolvedPath), resolvedPath, true, undefined, entries);
+		const manager = new Ctor(cwd, targetSessionDir, resolvedPath, true, undefined, entries);
 		const file = manager.getSessionFile();
 		const ok =
 			typeof file === "string" &&
 			resolve(file) === resolvedPath &&
 			manager.getSessionId() === header.id &&
 			manager.getEntries().length === entries.length - 1;
-		if (!ok) return SessionManager.open(resolvedPath);
+		if (!ok) return SessionManager.open(resolvedPath, targetSessionDir);
 		return manager;
 	} catch {
-		return SessionManager.open(resolvedPath);
+		return SessionManager.open(resolvedPath, targetSessionDir);
 	}
 }

@@ -52,6 +52,7 @@ import { mobileOriginAuthorized, type MobileOriginOptions } from "./mobile-origi
 import { createMobilePushService } from "./mobile-push.js";
 import { WebSocketServer } from "ws";
 import { VERSION, getAgentDir } from "@earendil-works/pi-coding-agent";
+import { piDefaultSessionDirForCwd, resolvePiSessionDir } from "./core/runtime/pi-session-dir.js";
 import { sdkCopies, sdkOriginNote } from "./sdk-origin.js";
 import { createGroupRouterModelDirectory } from "./group-router-models.js";
 import { ApprovalRulesStore } from "./core/runtime/approval-rules.js";
@@ -230,7 +231,8 @@ function appVersion(): string {
 	return getAppVersion();
 }
 const SERVER_RUN_ID = randomUUID();
-const SESSION_DIR_ROOT = join(getAgentDir(), "sessions");
+// 启动横幅展示当前工作区实际生效的 Pi 会话目录（#1307）：自定义 sessionDir 或默认 per-project 目录。
+const SESSION_DIR_ROOT = resolvePiSessionDir(CWD) ?? piDefaultSessionDirForCwd(CWD, getAgentDir());
 
 const proxyInfo = initHttpProxy(getAgentDir());
 if (proxyInfo.active) {
@@ -412,6 +414,14 @@ const sessionDirectory = new SessionDirectory({
 	dataDir: DATA_DIR,
 	agentDir: getAgentDir(),
 	isSessionPinned: (cwd, file) => sharedStateStore.isSessionPinned(cwd, file),
+	knownProjectCwds: () => {
+		const out = new Set<string>();
+		if (CWD) out.add(CWD);
+		try {
+			for (const p of sharedStateStore.get("__settings__").projects ?? []) if (p.path) out.add(p.path);
+		} catch {}
+		return [...out];
+	},
 });
 const backgroundTasks = new BackgroundTaskService({
 	dataDir: DATA_DIR,

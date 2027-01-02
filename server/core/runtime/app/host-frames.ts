@@ -148,9 +148,11 @@ export function buildClientFrames(opts: {
 
 		const generation = runtime.beginSessionScan(targetCwd);
 		const hiddenFiles = trashedKeysExceptActive();
+		const extraRoots = runtime.historyExtraRootsFor?.(targetCwd) ?? [];
 		const result = await refreshSessions({
 			root,
 			...(matchCwd ? { matchCwd } : {}),
+			...(extraRoots.length > 0 ? { extraRoots } : {}),
 			cwd: targetCwd,
 			transport,
 			state: runtime.historyState(),
