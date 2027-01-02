@@ -28,6 +28,8 @@ export interface RealSeatOptions {
 	clientId?: string;
 	/** 工作目录；不传则开一个临时目录（用例之间互不影响）。 */
 	cwd?: string;
+	/** 内置 MCP 的 HTTP 地址（真机用例里由用例自己起 express 路由挂 `mountInternalMcpRoute`）。 */
+	internalMcpUrl?: () => string | null;
 }
 
 /** attach 出来的席位：`DispatchSession` 的可选成员在真席位上都存在，这里按可用性放宽成必填。 */
@@ -73,6 +75,7 @@ export async function startRealSeat(opts: RealSeatOptions = {}): Promise<RealSea
 		dataDir,
 		engine: opts.engine ?? "claude",
 		driverFactory: opts.driverFactory ?? ((dir: string) => new MockAgentDriver(dir)),
+		...(opts.internalMcpUrl ? { internalMcpUrl: opts.internalMcpUrl } : {}),
 	});
 	const session = (await service.attach(opts.clientId ?? "real-seat", (msg) => {
 		frames.push(msg as CapturedFrame);

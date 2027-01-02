@@ -50,6 +50,9 @@ export interface TurnSendInput {
 export async function sendTurnPrompt(host: UniversalTurnSendHost, input: TurnSendInput): Promise<TurnSubmitVerdict> {
 	const { conv, turn, driver, sink, isCurrent, isReachable } = input;
 	let internalMcpToken: string | null = null;
+	// #1303：内置 MCP 凭证按「客户端 + 会话」稳定发放 —— ACP 适配器只在 session/new·load 读一次
+	// mcpServers，每轮换 token 会让复用连接从第二轮起全部 401。回合结束只把授权置为失效。
+	const internalMcpKey = `${host.clientId}:${conv.id}`;
 	let releaseInternalTools: (() => void) | null = null;
 	try {
 		const guardedSink = host.guardSink(sink, isCurrent, isReachable);
@@ -65,7 +68,7 @@ export async function sendTurnPrompt(host: UniversalTurnSendHost, input: TurnSen
 				driver.setInternalTools?.(null);
 			}
 		} else if (bridgeConfig.enabled && mcpUrl && driver.capabilities.mcpTransport === "http") {
-			internalMcpToken = internalMcpRegistry.register({
+			internalMcpToken = internalMcpRegistry.registerStable(internalMcpKey, {
 				clientId: host.clientId,
 				conversationId: conv.id,
 				cwd: turn.cwd,
@@ -126,7 +129,7 @@ export async function sendTurnPrompt(host: UniversalTurnSendHost, input: TurnSen
 		return { ok: false, error: msg };
 	} finally {
 		if (internalMcpToken) {
-			internalMcpRegistry.unregister(internalMcpToken);
+			internalMcpRegistry.deactivate(internalMcpKey);
 			const active = host.activeTurns.get(conv.id);
 			if (!host.isDisposed() && (!active || active === turn)) {
 				driver.setInternalMcp?.(null);

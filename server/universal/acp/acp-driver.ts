@@ -22,7 +22,9 @@ import { isHostOwnedSlashCommand } from "../host-slash-commands.js";
 import { AcpConnection, AcpRpcError, DEFAULT_CLIENT_CAPABILITIES } from "./connection.js";
 import { AcpSessionSlot, type AcpSessionOrigin, type AcpSessionReleaseReason } from "./acp-session-slot.js";
 import {
+	acpCancelMeta,
 	acpCompactionSummaryText,
+	acpElicitationCancelReason,
 	acpElicitationContent,
 	acpUserNote,
 	askAcpElicitationQuestions,
@@ -100,6 +102,10 @@ interface AcpGeneration {
 	last: AcpTurnBinding | null;
 
 	viaSessionSystemPrompt: boolean;
+	/** 打开会话时下发给适配器的 MCP 配置指纹（#1303）：复用连接时对不上就要重载会话。 */
+	mcpFingerprint?: string;
+	/** 复用连接重载会话期间为 true：适配器回放的历史不进 sink。 */
+	reloadReplay?: boolean;
 	released: boolean;
 	releasePromise?: Promise<void>;
 	closeNotified: boolean;
@@ -109,6 +115,35 @@ interface AcpTurnBinding {
 	sink: AgentEventSink;
 	dispatch(params: Record<string, any>): void;
 	handleRequest(request: AcpServerRequest): Promise<unknown>;
+}
+
+/**
+ * MCP 配置指纹（#1303）：只要下发给适配器的服务器列表（名字、传输、URL、鉴权头）变了，
+ * 复用连接上的适配器就还在用旧配置——必须重载会话或换连接。
+ */
+function acpMcpFingerprint(servers: readonly AcpMcpServer[]): string {
+	try {
+		return JSON.stringify(
+			servers
+				.map((s) => {
+					const raw = s as unknown as Record<string, unknown>;
+					const headers = raw.headers as Record<string, unknown> | undefined;
+					return {
+						name: raw.name ?? "",
+						type: raw.type ?? "",
+						url: raw.url ?? "",
+						command: raw.command ?? "",
+						args: raw.args ?? [],
+						headers: headers
+							? Object.fromEntries(Object.entries(headers).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+							: null,
+					};
+				})
+				.sort((a, b) => (String(a.name) < String(b.name) ? -1 : String(a.name) > String(b.name) ? 1 : 0)),
+		);
+	} catch {
+		return "";
+	}
 }
 
 function acpIdleReapMs(): number {
@@ -692,6 +727,13 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		let prepared: { gen: AcpGeneration; reuse: boolean } | null;
 		try {
 			prepared = await this.prepareGeneration(sink);
+			// #1303：复用连接时适配器缓存的是打开会话那一刻的 mcpServers（含内置 MCP 的 token）。
+			// 本轮 MCP 配置对不上就地在原连接重载会话；重载不成（适配器不支持 / 有活跃子代理）
+			// 就丢掉这条连接重新起，宁可多一次握手也不要让工具整轮 401。
+			if (prepared?.reuse && !(await this.refreshReusedMcp(prepared.gen))) {
+				await this.releaseGeneration(prepared.gen, "superseded");
+				prepared = await this.prepareGeneration(sink);
+			}
 		} finally {
 			this.starting = false;
 		}
@@ -933,7 +975,8 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 
 					if (!acpUserNote(result) && (result === null || (typeof result === "object" && !Array.isArray(result)))) {
 						resolveOutcome({ replyText: null });
-						return { action: "cancel" };
+						// #1298：系统侧取消（没人可答 / 超时 / 问卷关闭）带上原因，别让 Agent 当成用户取消
+						return { action: "cancel", ...acpCancelMeta(acpElicitationCancelReason(result)) };
 					}
 					if (promptInFlight) {
 						resolveOutcome({ replyText: null });
@@ -983,7 +1026,7 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 				this.routeSessionUpdate(params, {
 					sink,
 					rootSessionId: () => run.slot.sessionId,
-					replaying: () => replaying,
+					replaying: () => replaying || generation_.reloadReplay === true,
 					promptIssued: () => promptIssued,
 					tools,
 					usage: usageAccumulator,
@@ -1006,6 +1049,7 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 				this.noteSteeringSupport(initResult);
 				await this.beforeSessionOpen(connection, initResult);
 				const mcpServers = this.mcpServersForAgent(this.getMcpServers(cwd), initResult);
+				generation_.mcpFingerprint = acpMcpFingerprint(mcpServers);
 
 				const viaSessionSystemPrompt =
 					Boolean(this.systemPromptAppendix.trim()) && supportsSessionSystemPrompt(initResult);
@@ -1204,6 +1248,52 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		const gen = this.gen;
 		if (!gen || gen.released || !this.slot.connection || this.slot.connection.isClosed) return false;
 		return true;
+	}
+
+	/**
+	 * 复用连接前核对 MCP 配置（#1303）。指纹一致 = 什么都不做（绝大多数情况，零额外 RPC）。
+	 * 不一致 = 就地重载会话（`session/load`，不支持则 `session/resume`）把本轮 mcpServers 交给
+	 * 适配器；回放期间 reloadReplay=true，历史不会重复进 sink。重载不成返回 false，由调用方换连接。
+	 */
+	private async refreshReusedMcp(gen: AcpGeneration): Promise<boolean> {
+		const connection = this.slot.connection;
+		const initResult = gen.initResult;
+		const sessionId = this.slot.sessionId;
+		if (!connection || !initResult || !sessionId) return false;
+		const mcpServers = this.mcpServersForAgent(this.getMcpServers(this.cwd), initResult);
+		const fingerprint = acpMcpFingerprint(mcpServers);
+		if (gen.mcpFingerprint === fingerprint) return true;
+		// 有活跃子代理时不重载会话（重载会把它们的会话状态一起洗掉），直接换连接。
+		if (this.slot.liveChildSessions().length > 0) return false;
+		const caps = initResult.agentCapabilities;
+		const sessionCaps = caps?.sessionCapabilities ?? caps?.session_capabilities;
+		const canLoad =
+			this.loadSupported === false
+				? false
+				: caps?.loadSession === true || (caps?.loadSession !== false && !sessionCaps?.resume);
+		const canResume = Boolean(sessionCaps?.resume);
+		const params = withSessionSystemPrompt(
+			this.getSessionParams(this.cwd, mcpServers),
+			gen.viaSessionSystemPrompt ? this.systemPromptAppendix : "",
+		);
+		gen.reloadReplay = true;
+		try {
+			if (canLoad) {
+				await connection.request("session/load", { ...params, sessionId }, SESSION_LOAD_TIMEOUT_MS);
+				gen.mcpFingerprint = fingerprint;
+				return true;
+			}
+			if (canResume) {
+				await connection.request("session/resume", { ...params, sessionId }, SESSION_LOAD_TIMEOUT_MS);
+				gen.mcpFingerprint = fingerprint;
+				return true;
+			}
+			return false;
+		} catch {
+			return false;
+		} finally {
+			gen.reloadReplay = false;
+		}
 	}
 
 	private reusableGeneration(): AcpGeneration | null {
