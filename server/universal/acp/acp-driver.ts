@@ -19,7 +19,13 @@ import {
 import { spawnChildPiped } from "../../spawn-child.js";
 import { collectEnabledMcpServers, withInternalMcpServer } from "../engine-mcp.js";
 import { isHostOwnedSlashCommand } from "../host-slash-commands.js";
-import { AcpConnection, AcpRpcError, DEFAULT_CLIENT_CAPABILITIES } from "./connection.js";
+import {
+	AcpConnection,
+	AcpRequestTimeoutError,
+	AcpRpcError,
+	DEFAULT_CLIENT_CAPABILITIES,
+	isAcpInitializeTimeout,
+} from "./connection.js";
 import { AcpSessionSlot, type AcpSessionOrigin, type AcpSessionReleaseReason } from "./acp-session-slot.js";
 import {
 	acpCancelMeta,
@@ -454,6 +460,13 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		};
 	}
 
+	/** initialize 握手超时（毫秒）。默认 30s；真机用例把它压到亚秒级验证自动重试（#1299）。 */
+	protected getInitializeTimeoutMs(): number {
+		const raw = process.env.KEEL_ACP_INIT_TIMEOUT_MS?.trim();
+		const envValue = raw ? Number(raw) : NaN;
+		return Number.isFinite(envValue) && envValue > 0 ? envValue : 30_000;
+	}
+
 	protected getInitializeOptions(): AcpInitializeOptions {
 		return { clientCapabilities: this.getClientCapabilities() };
 	}
@@ -734,6 +747,9 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 				await this.releaseGeneration(prepared.gen, "superseded");
 				prepared = await this.prepareGeneration(sink);
 			}
+			// #1299：新连接的 initialize 握手偶发超时（此时 session/prompt 一定还没发出去）。
+			// 确认旧连接已回收后自动重建连接重试一次；第二次仍超时就如实失败，不重发消息。
+			if (prepared && !prepared.reuse) prepared = await this.handshakeFresh(prepared, sink);
 		} finally {
 			this.starting = false;
 		}
@@ -1044,7 +1060,12 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 					await this.configureSession(connection, slot.sessionId, generation_.initResult, generation_.sessionResult);
 				}
 			} else {
-				const initResult = await connection.initialize(this.getInitializeOptions());
+				const initResult =
+					generation_.initResult ??
+					(await connection.initialize({
+						...this.getInitializeOptions(),
+						timeoutMs: this.getInitializeTimeoutMs(),
+					}));
 				generation_.initResult = initResult;
 				this.noteSteeringSupport(initResult);
 				await this.beforeSessionOpen(connection, initResult);
@@ -1248,6 +1269,86 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		const gen = this.gen;
 		if (!gen || gen.released || !this.slot.connection || this.slot.connection.isClosed) return false;
 		return true;
+	}
+
+	/**
+	 * 新连接的 initialize 握手（#1299）。
+	 *
+	 * 第一次超时后：先解除旧连接、确认子进程已回收（`slot.state === "closed"` 且不再持有连接），
+	 * 再重建连接握手一次。仍然超时就把带类型的超时错误抛出去——这一轮的消息、附件、上下文与
+	 * 会话标识都还在，只是没发出去，由上层给出「初始化失败，消息尚未发送」的手动重试入口。
+	 * 已经发出 `session/prompt` 或用户已经停止时，一律不重试（避免重复执行文件修改等操作）。
+	 */
+	private async handshakeFresh(
+		prepared: { gen: AcpGeneration; reuse: boolean },
+		sink: AgentEventSink,
+	): Promise<{ gen: AcpGeneration; reuse: boolean } | null> {
+		let current = prepared;
+		for (let attempt = 1; attempt <= 2; attempt += 1) {
+			const gen = current.gen;
+			const connection = this.slot.connection;
+			if (!connection) throw new Error(`${this.name} has no ACP connection`);
+			const startedAt = Date.now();
+			try {
+				const initResult = await connection.initialize({
+					...this.getInitializeOptions(),
+					timeoutMs: this.getInitializeTimeoutMs(),
+				});
+				gen.initResult = initResult;
+				this.noteSteeringSupport(initResult);
+				if (attempt > 1) {
+					this.logAcpInit("initialize recovered after retry", {
+						attempt,
+						pid: connection.child?.pid,
+						elapsedMs: Date.now() - startedAt,
+					});
+				}
+				return current;
+			} catch (error) {
+				const timeout = isAcpInitializeTimeout(error);
+				this.logAcpInit("initialize failed", {
+					attempt,
+					pid: connection.child?.pid,
+					elapsedMs: Date.now() - startedAt,
+					timeout: timeout
+						? {
+								method: (error as AcpRequestTimeoutError).method,
+								elapsedMs: (error as AcpRequestTimeoutError).elapsedMs,
+								timeoutMs: (error as AcpRequestTimeoutError).timeoutMs,
+							}
+						: undefined,
+					error: this.redactInitError(error),
+				});
+				const canRetry =
+					timeout &&
+					attempt < 2 &&
+					!this.disposed &&
+					!this.abortRequested &&
+					!this.stoppedBeforeStart(sink) &&
+					this.slot.liveChildSessions().length === 0;
+				if (!canRetry) throw error;
+				await this.releaseGeneration(gen, "superseded");
+				// 无法确认旧连接与子进程已回收时不再重试（否则会留下两条适配器进程）
+				if (this.slot.connection || this.slot.state !== "closed") throw error;
+				const next = await this.prepareGeneration(sink);
+				if (!next || next.reuse) return next;
+				current = next;
+			}
+		}
+		return current;
+	}
+
+	private logAcpInit(event: string, detail: Record<string, unknown>): void {
+		try {
+			const line = JSON.stringify({ event, engine: this.id, ...detail });
+			console.warn(`[acp-init] ${line}`);
+		} catch {}
+	}
+
+	/** 日志里只留脱敏后的短摘要：不带用户消息、环境变量或完整启动参数。 */
+	private redactInitError(error: unknown): string {
+		const raw = error instanceof Error ? error.message : String(error ?? "");
+		return raw.replace(/(?:Bearer|token|secret|key)=\S+/gi, "$&=***").slice(0, 240);
 	}
 
 	/**

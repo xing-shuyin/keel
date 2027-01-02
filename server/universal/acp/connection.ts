@@ -48,6 +48,28 @@ export class AcpRpcError extends Error {
 	}
 }
 
+/**
+ * ACP 请求超时（#1299）：带上方法名、实际耗时与超时阈值，调用方据此判断「是不是 initialize 超时」，
+ * 不依赖错误文案匹配。消息文案与旧版保持一致，避免已有日志/断言失效。
+ */
+export class AcpRequestTimeoutError extends Error {
+	readonly code = "acp_request_timeout";
+	constructor(
+		message: string,
+		readonly method: string,
+		readonly elapsedMs: number,
+		readonly timeoutMs: number,
+	) {
+		super(message);
+		this.name = "AcpRequestTimeoutError";
+	}
+}
+
+/** 是不是 initialize 握手超时（#1299）。 */
+export function isAcpInitializeTimeout(error: unknown): error is AcpRequestTimeoutError {
+	return error instanceof AcpRequestTimeoutError && error.method === "initialize";
+}
+
 interface PendingRequest {
 	resolve: (value: any) => void;
 	reject: (error: Error) => void;
@@ -139,12 +161,20 @@ export class AcpConnection {
 	request<T = any>(method: string, params: unknown, timeoutMs = 30_000): Promise<T> {
 		if (this.closed) return Promise.reject(this.closeError ?? new Error(`${this.label} is closed`));
 		const id = this.nextId++;
+		const sentAt = Date.now();
 		return new Promise<T>((resolve, reject) => {
 			const timer =
 				timeoutMs > 0
 					? setTimeout(() => {
 							this.pending.delete(id);
-							reject(new Error(`${this.label} request timed out: ${method}`));
+							reject(
+								new AcpRequestTimeoutError(
+									`${this.label} request timed out: ${method}`,
+									method,
+									Date.now() - sentAt,
+									timeoutMs,
+								),
+							);
 						}, timeoutMs)
 					: undefined;
 			timer?.unref();

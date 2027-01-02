@@ -34,6 +34,12 @@ export interface UniversalTurnSendHost {
 	finalizeTurn(turn: ActiveUniversalTurn): void;
 }
 
+/** ACP 适配器 initialize 握手超时（#1299）：只认错误类型/方法名，不做文案匹配。 */
+function isAcpInitTimeout(error: unknown): boolean {
+	const e = error as { code?: unknown; method?: unknown } | null;
+	return Boolean(e && e.code === "acp_request_timeout" && e.method === "initialize");
+}
+
 export interface TurnSendInput {
 	conv: UniversalConversation;
 	turn: ActiveUniversalTurn;
@@ -124,6 +130,16 @@ export async function sendTurnPrompt(host: UniversalTurnSendHost, input: TurnSen
 	} catch (err: unknown) {
 		const msg = err instanceof Error ? err.message : String(err);
 		if (!isCurrent()) return { ok: false, error: `本轮被接管或停止（未起轮）：${msg}` };
+		if (isAcpInitTimeout(err)) {
+			// #1299：连接握手超时且重试后仍失败 —— 消息确定没发出去，明确告诉用户可以手动重试
+			host.emitNotice(
+				"error",
+				`初始化失败，消息尚未发送（适配器握手超时）。可直接重新发送这条消息。`,
+				`Initialization failed — the message was not sent (adapter handshake timed out). Send it again to retry.`,
+			);
+			host.finalizeTurn(turn);
+			return { ok: false, error: msg };
+		}
 		host.emitNotice("error", `驱动执行异常: ${msg}`, `Driver execution error: ${msg}`);
 		host.finalizeTurn(turn);
 		return { ok: false, error: msg };
