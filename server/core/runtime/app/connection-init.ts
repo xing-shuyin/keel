@@ -43,15 +43,15 @@ function applyQuiesceGate(session: DispatchSession, gate: QuiesceGate): void {
 	session.newChat = async (...args) => (reject() ? false : newChat(...args));
 
 	const editMessage = session.editMessage.bind(session);
-	session.editMessage = async (messageId, text, attachments) => {
+	session.editMessage = async (...args) => {
 		if (reject()) return;
-		await editMessage(messageId, text, attachments);
+		await editMessage(...args);
 	};
 
 	const retryLast = session.retryLast.bind(session);
-	session.retryLast = async () => {
+	session.retryLast = async (...args) => {
 		if (reject()) return;
-		await retryLast();
+		await retryLast(...args);
 	};
 }
 
