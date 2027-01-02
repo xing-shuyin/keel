@@ -147,7 +147,10 @@ export function createDispatchHandlers(runtime: DispatchRuntime): DispatchAssemb
 		},
 		closeSession: (convId) => runtime.options.sessions?.close(convId),
 		onSubagentDismissed,
-		removeQueued: (kind, text, index, id) => runtime.removeQueued(kind, text, index, id),
+		removeQueued: (kind, text, index, id, conversationId?: string) =>
+			conversationId
+				? runtime.removeQueued(kind, text, index, id, conversationId)
+				: runtime.removeQueued(kind, text, index, id),
 		sessionOf: (convId) => queueSessionOf(runtime.options.sessions?.get(convId)?.session),
 		sessionIdOf: (convId) => runtime.options.sessions?.get(convId)?.sessionId,
 	});
@@ -514,6 +517,7 @@ export function createDispatchHandlers(runtime: DispatchRuntime): DispatchAssemb
 			text: string;
 			attachments?: PromptAttachment[];
 			queue?: boolean;
+			interrupt?: boolean;
 			clientId?: string;
 			controllerId?: string;
 		}) => promptEntry.submit(req.text, req.attachments, req.queue, req.clientId, req.controllerId),
@@ -523,6 +527,7 @@ export function createDispatchHandlers(runtime: DispatchRuntime): DispatchAssemb
 				text: string;
 				attachments?: PromptAttachment[];
 				queue?: boolean;
+				interrupt?: boolean;
 				clientId?: string;
 				controllerId?: string;
 				shared?: boolean;

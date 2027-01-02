@@ -76,6 +76,7 @@ export type ClientMessage =
 			text: string;
 			index?: number;
 			id?: string;
+			conversationId?: string;
 	  }
 	| {
 			type: "draft_update";

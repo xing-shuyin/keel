@@ -5,6 +5,8 @@ import {
 	recordOptimisticPromptEcho,
 	recordOptimisticQueueAdd,
 	recordOptimisticQueueRemove,
+	rollbackOptimisticPromptByClientId,
+	restoreOptimisticQueueItem,
 	rollbackUnconfirmedOptimisticAdds,
 } from "../../../optimistic-queue";
 import type { Action, ChatState } from "../types";
@@ -66,6 +68,21 @@ export function reduceMessages(state: ChatState, action: Action): ChatState | un
 			);
 			if (tracker === state.optimisticQueue) return state;
 			return { ...state, optimisticQueue: tracker };
+		}
+		case "prompt_rejected": {
+			// #1304：只回滚被拒的那一条乐观占位（不误删同窗口连发的其他消息），并记下回执让输入框恢复原文。
+			const rolled = rollbackOptimisticPromptByClientId(state.optimisticQueue, state.state, action.promptId);
+			return {
+				...state,
+				optimisticQueue: rolled.tracker,
+				state: rolled.state ?? state.state,
+				promptRejection: {
+					...(action.promptId ? { promptId: action.promptId } : {}),
+					reason: action.reason,
+					...(action.reasonEn ? { reasonEn: action.reasonEn } : {}),
+					at: Date.now(),
+				},
+			};
 		}
 		case "tool_delta": {
 			const prev = state.liveOutputs.get(action.toolCallId);

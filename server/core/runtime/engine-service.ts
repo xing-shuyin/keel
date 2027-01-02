@@ -78,13 +78,20 @@ export interface DispatchSession {
 			text: string;
 			attachments?: PromptAttachment[];
 			queue?: boolean;
+			interrupt?: boolean;
 			clientId?: string;
 			controllerId?: string;
 			shared?: boolean;
 			emit?: (msg: ServerMessage) => void;
 		},
 	): Promise<void | TurnSubmitVerdict>;
-	removeQueued(kind: "steer" | "followUp", text: string, index?: number, id?: string): void;
+	removeQueued(
+		kind: "steer" | "followUp",
+		text: string,
+		index?: number,
+		id?: string,
+		conversationId?: string,
+	): void | Promise<void>;
 	saveDraft?(sessionId: string, text: string, ts: number, attachments?: QueuedPromptAttachment[]): void;
 	abort(): Promise<void>;
 	abortBash(conversationId?: string): Promise<void>;
@@ -142,6 +149,27 @@ export interface DispatchSession {
 		options?: { since?: number; force?: boolean },
 	): void;
 	activeConversationId?(): string;
+	removeQueuedFor?(
+		conversationId: string,
+		kind: "steer" | "followUp",
+		text: string,
+		index?: number,
+		id?: string,
+	): Promise<void>;
+	/** 直接向指定会话提交输入（不需要先把该会话切为当前活动会话）。 */
+	submitPromptToConversation?(
+		conversationId: string,
+		req: {
+			text: string;
+			attachments?: PromptAttachment[];
+			queue?: boolean;
+			interrupt?: boolean;
+			clientId?: string;
+			controllerId?: string;
+			shared?: boolean;
+			emit?: (msg: ServerMessage) => void;
+		},
+	): Promise<void | TurnSubmitVerdict>;
 	getMessagesOfConversation?(convId: string): import("../../../shared/protocol.js").UiMessage[] | undefined;
 
 	findLocalConversation?(key: {

@@ -656,6 +656,7 @@ export const ChatInput = memo(function ChatInput({
 		taRef,
 		clearDraftAfterConsume,
 		flushComposerDraft,
+		noteComposerEdit,
 		onNotice,
 		onSent,
 		setHelpWidth,

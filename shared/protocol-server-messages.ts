@@ -297,6 +297,11 @@ export type ServerMessage =
 	| { type: "notice"; level: "info" | "warning" | "error"; text: string; textEn?: string }
 	| { type: "session_tree"; view: SessionTreeView; result?: SessionTreeNavigateResult }
 	| { type: "prompt_queued"; conversationId: string; text: string; clientId?: string }
+	/**
+	 * 这条输入**没有**被受理（#1304）：目标对话变了、内容为空、或提交时抛错。
+	 * 带 `promptId` 便于前端把原文/附件还给输入框（同一 `promptId` 重发不会重复执行）。
+	 */
+	| { type: "prompt_rejected"; promptId?: string; reason: string; reasonEn?: string }
 	| { type: "scm_changed" }
 	| { type: "extension_inventory_changed" }
 	| { type: "heartbeat"; hostMetrics?: UiHostMetrics; latencyMs?: number }

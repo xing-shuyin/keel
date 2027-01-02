@@ -343,6 +343,7 @@ export function useChat() {
 
 	useEffect(() => {
 		setAppGlobals({
+			engine: chat.engine ?? "pi",
 			ready: chat.ready,
 			status: chat.status,
 			cwd: chat.state?.cwd ?? "",
@@ -355,6 +356,7 @@ export function useChat() {
 			workspaceUploadMaxMb: chat.settings?.workspaceUploadMaxMb ?? 100,
 			folderUploadMaxMb: chat.settings?.folderUploadMaxMb ?? 32,
 			trashedSessions: chat.trashedSessions ?? EMPTY_TRASHED,
+			promptRejection: chat.promptRejection ?? null,
 			...(chat.state?.engineCapabilities ? { engineCapabilities: chat.state.engineCapabilities } : {}),
 		});
 	}, [
@@ -370,6 +372,7 @@ export function useChat() {
 		chat.settings?.workspaceUploadMaxMb,
 		chat.settings?.folderUploadMaxMb,
 		chat.trashedSessions,
+		chat.promptRejection,
 		chat.state?.engineCapabilities,
 	]);
 

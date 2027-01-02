@@ -223,7 +223,13 @@ export interface DispatchRuntime {
 	setWorktreeInfo(info: WorktreeInfo | null): void;
 
 	feedTurn(input: string | TurnInput, queue?: boolean, target?: Conversation): Promise<TurnSubmitVerdict>;
-	removeQueued(kind: "steer" | "followUp", text: string, index?: number, id?: string): Promise<void>;
+	removeQueued(
+		kind: "steer" | "followUp",
+		text: string,
+		index?: number,
+		id?: string,
+		conversationId?: string,
+	): Promise<void>;
 
 	drainParkedPrompts(conversationId: string): Promise<boolean>;
 

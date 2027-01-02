@@ -967,6 +967,32 @@ export class UniversalSession implements DispatchSession {
 		return pending && pending.length > 0 ? [...conv.messages, ...pending] : [...conv.messages];
 	}
 
+	async submitPromptToConversation(
+		conversationId: string,
+		req: {
+			text: string;
+			attachments?: PromptAttachment[];
+			queue?: boolean;
+			interrupt?: boolean;
+			clientId?: string;
+			controllerId?: string;
+		},
+	): Promise<TurnSubmitVerdict | void> {
+		const { conv } = this.resolveConversationAcrossProjects(conversationId);
+		if (!conv) return { ok: false, error: `未知对话：${conversationId}` };
+		return this.prompt(
+			req.text,
+			req.attachments,
+			req.queue,
+			conv,
+			"",
+			req.clientId,
+			req.controllerId,
+			false,
+			req.interrupt === true,
+		);
+	}
+
 	async submitPrompt(req: {
 		text: string;
 		attachments?: PromptAttachment[];

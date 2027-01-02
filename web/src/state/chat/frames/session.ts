@@ -182,6 +182,15 @@ export const sessionFrames: FrameHandlerMap = {
 			...(msg.clientId ? { clientId: msg.clientId } : {}),
 		});
 	},
+	prompt_rejected: (ctx, msg) => {
+		const { dispatch } = ctx;
+		dispatch({
+			type: "prompt_rejected",
+			...(msg.promptId ? { promptId: msg.promptId } : {}),
+			reason: msg.reason,
+			...(msg.reasonEn ? { reasonEn: msg.reasonEn } : {}),
+		});
+	},
 	transition_progress: (ctx, msg) => {
 		const { pendingCwdRef } = ctx;
 		pendingCwdRef.current = settleIntent(pendingCwdRef.current, {

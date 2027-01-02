@@ -1,5 +1,7 @@
 import { useEffect, useRef, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from "react";
-import { appSend } from "../../app-globals";
+import { appSend, useAppField } from "../../app-globals";
+import type { DraftAttachment } from "../../composer-draft";
+import { restoreComposerAttachments } from "../../composer-bridge";
 import { buildBotDraftPrompt, startBotDraftChat } from "../../bot-create";
 import { goalMaterialsOf, sendBlockedReason } from "../../composer-gate";
 import { groupMessageTargets } from "../../device-group-messages";
@@ -47,6 +49,7 @@ export interface UseComposerSubmitOptions {
 	taRef: RefObject<HTMLTextAreaElement | null>;
 	clearDraftAfterConsume: () => void;
 	flushComposerDraft: () => void;
+	noteComposerEdit: (value: string) => void;
 	onNotice: (level: "info" | "warning" | "error", text: string) => void;
 	onSent: () => void;
 	setHelpWidth: Dispatch<SetStateAction<number | undefined>>;
@@ -88,6 +91,7 @@ export function useComposerSubmit({
 	taRef,
 	clearDraftAfterConsume,
 	flushComposerDraft,
+	noteComposerEdit,
 	onNotice,
 	onSent,
 	setHelpWidth,
@@ -108,6 +112,71 @@ export function useComposerSubmit({
 	const groupSending = useRef(false);
 
 	const submittedInRenderRef = useRef(false);
+	/** #1304：最近一次发出的输入 id（发送被拒时据此把原文/附件还给输入框） */
+	const pendingPromptsRef = useRef<
+		Map<
+			string,
+			{
+				rawText: string;
+				attachments: ComposerAttachmentItem[];
+				targetConvId?: string;
+				at: number;
+			}
+		>
+	>(new Map());
+	const promptRejection = useAppField("promptRejection");
+	const currentConvIdRef = useRef(conversationId);
+	currentConvIdRef.current = conversationId;
+
+	// #1304：收到 prompt_rejected 回执时把原文与附件放回输入框（只恢复用户还没写新内容的部分，不覆盖正在输入的新草稿）。
+	useEffect(() => {
+		if (!promptRejection) return;
+		const map = pendingPromptsRef.current;
+		let entry: { rawText: string; attachments: ComposerAttachmentItem[]; targetConvId?: string } | undefined;
+		if (promptRejection.promptId && map.has(promptRejection.promptId)) {
+			entry = map.get(promptRejection.promptId)!;
+			map.delete(promptRejection.promptId);
+		} else if (map.size === 1) {
+			// 服务端没带 promptId（旧路径）且只有一条在途发送：兜底恢复它。
+			const [firstKey, firstVal] = [...map.entries()][0]!;
+			entry = firstVal;
+			map.delete(firstKey);
+		}
+		if (!entry) return;
+		const restoredText = entry.rawText;
+		const currentText = textMirrorRef.current;
+		const nextText = currentText.trim()
+			? restoredText
+				? `${restoredText}
+${currentText.replace(/^s+/, "")}`
+				: currentText
+			: restoredText;
+		setText(nextText);
+		noteComposerEdit(nextText);
+		draftRef.current = nextText;
+		if (entry.attachments.length > 0) {
+			restoreComposerAttachments(
+				entry.attachments.map((a) => ({
+					path: a.path,
+					name: a.name,
+					...(a.mode ? { mode: a.mode as DraftAttachment["mode"] } : {}),
+					...(a.quote ? { quote: a.quote } : {}),
+					...(a.terminalId ? { terminalId: a.terminalId } : {}),
+					...(a.conversationId ? { conversationId: a.conversationId } : {}),
+					...(a.sessionPath ? { sessionPath: a.sessionPath } : {}),
+					...(a.lines ? { lines: a.lines } : {}),
+					...(a.imageData ? { imageData: a.imageData } : {}),
+					...(a.mimeType ? { mimeType: a.mimeType } : {}),
+					...(a.fileData ? { fileData: a.fileData } : {}),
+					...(a.attachmentHash ? { attachmentHash: a.attachmentHash } : {}),
+					...(a.attachmentUrl ? { attachmentUrl: a.attachmentUrl } : {}),
+					...(typeof a.size === "number" ? { size: a.size } : {}),
+				})),
+			);
+		}
+		taRef.current?.focus();
+		onNotice("error", t("promptSendFailed", { reason: promptRejection.reason }));
+	}, [promptRejection]);
 	useEffect(() => {
 		submittedInRenderRef.current = false;
 	}, [text, attachments]);
@@ -174,11 +243,26 @@ export function useComposerSubmit({
 		focusOnAccept: boolean,
 		interrupt = false,
 	) => {
+		// #1304：这条输入带一个稳定 id —— 服务端按它做幂等（重发同一 id 不会执行两次），
+		// 发送被拒时也能凭它把原文/附件还给输入框。
+		const promptId = `p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+		pendingPromptsRef.current.set(promptId, {
+			rawText,
+			attachments: [...attachments],
+			...(conversationId ? { targetConvId: conversationId } : {}),
+			at: Date.now(),
+		});
+		// 兜底 TTL（90s）：若这条消息顺利进引擎，不清除会泄漏 Map —— 这里只是输入框本地 Map，条目很小。
+		setTimeout(() => {
+			const m = pendingPromptsRef.current.get(promptId);
+			if (m && Date.now() - m.at >= 85_000) pendingPromptsRef.current.delete(promptId);
+		}, 90_000);
 		if (
 			!appSend({
 				type: "prompt",
 				text: promptText,
 				queue,
+				clientId: promptId,
 				...(interrupt && !queue ? { interrupt: true } : {}),
 				attachments: buildPromptAttachments(),
 				...(conversationId ? { targetConversationId: conversationId } : {}),

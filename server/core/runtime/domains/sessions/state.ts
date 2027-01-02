@@ -22,7 +22,13 @@ export interface ConversationStateOptions {
 
 	flushSnapshot(): void;
 
-	removeQueued?(kind: "steer" | "followUp", text: string, index?: number, id?: string): Promise<void>;
+	removeQueued?(
+		kind: "steer" | "followUp",
+		text: string,
+		index?: number,
+		id?: string,
+		conversationId?: string,
+	): Promise<void>;
 
 	resendSessionRows?(): void;
 	closeSession?(conversationId: string): void;
@@ -34,7 +40,13 @@ export interface ConversationStateOptions {
 }
 
 export interface ConversationStateHandlers {
-	removeQueued(kind: "steer" | "followUp", text: string, index?: number, id?: string): Promise<void>;
+	removeQueued(
+		kind: "steer" | "followUp",
+		text: string,
+		index?: number,
+		id?: string,
+		conversationId?: string,
+	): Promise<void>;
 	saveDraft(sessionId: string, text: string, ts: number, attachments?: QueuedPromptAttachment[]): Promise<void>;
 	dismissFinishedSubagents(parentId?: string): Promise<void>;
 }
@@ -45,9 +57,9 @@ export function createConversationStateHandlers(options: ConversationStateOption
 		options.transport.send({ type: "notice", level, text, textEn });
 	};
 	return {
-		async removeQueued(kind, text, index, id): Promise<void> {
+		async removeQueued(kind, text, index, id, conversationId): Promise<void> {
 			if (options.removeQueued) {
-				await options.removeQueued(kind, text, index, id);
+				await options.removeQueued(kind, text, index, id, conversationId);
 				options.flushSnapshot();
 				return;
 			}

@@ -251,47 +251,74 @@ export function createForwarder(
 					return;
 				}
 				case "prompt": {
-					if (
-						msg.targetConversationId !== undefined &&
-						(typeof msg.targetConversationId !== "string" ||
-							!msg.targetConversationId ||
-							cs.activeConversationId?.() !== msg.targetConversationId)
-					) {
+					const rejectPrompt = (reason: string, reasonEn: string) => {
+						// #1304：把「这条没发出去」作为结构化回执发给发起页，前端据此恢复原文与附件。
+						// 只发 prompt_rejected（不再额外发 notice，避免双条提示刷屏）。
 						send({
-							type: "notice",
-							level: "warning",
-							text: "发送已取消：目标对话已改变，请重新发送。",
-							textEn: "Prompt canceled: the target conversation changed. Please send again.",
+							type: "prompt_rejected",
+							...(msg.clientId ? { promptId: msg.clientId } : {}),
+							reason,
+							reasonEn,
 						});
+					};
+					const targetId = msg.targetConversationId;
+					const activeId = cs.activeConversationId?.();
+					// 若路由把这条 prompt 交给了 activeEngine 的连接，而目标会话实际属于另一个引擎（跨引擎路由窗口），
+					// 目标会话根本不在本连接的 cs 里 —— 直接拒绝恢复输入框，绝不误发到别的会话。
+					const targetKnownLocally =
+						!targetId || targetId === activeId || Boolean(cs.getMessagesOfConversation?.(targetId) !== undefined);
+					if (targetId && !targetKnownLocally) {
+						rejectPrompt(
+							`发送已取消：目标对话暂不在当前引擎会话中（可能仍在切换引擎），原文已放回输入框`,
+							`Prompt canceled: the target conversation is on another engine; your message was put back in the composer`,
+						);
 						break;
 					}
 					const hasAttach = Boolean(msg.attachments && msg.attachments.length > 0);
 					if (!msg.text?.trim() && !hasAttach) {
-						send({
-							type: "notice",
-							level: "warning",
-							text: "发送已忽略：提示词为空且未附带文件或上下文引用。",
-							textEn: "Prompt ignored: text is empty and no attachments were provided.",
-						});
+						rejectPrompt("提示词为空，消息没有发送", "The prompt is empty; the message was not sent");
 						break;
 					}
-					const promptPromise = cs.submitPrompt
-						? cs.submitPrompt({
+					// #1304：连接的活动会话不是目标会话时（跨引擎切换窗口 / 第二条残留连接），
+					// 只要该连接属于同一个 EngineService 且能直接定位到目标会话，就直接投递到目标会话，
+					// 绝不盲发到连接的 activeConv，也绝不让输入框静默清空。
+					const mismatch = Boolean(targetId && targetId !== activeId);
+					if (mismatch && !cs.submitPromptToConversation) {
+						rejectPrompt(
+							"发送已取消：目标对话已改变，消息没有发送（原文已放回输入框）",
+							"Prompt canceled: the target conversation changed; your message was put back in the composer",
+						);
+						break;
+					}
+					const promptId = msg.clientId;
+					const promptPromise = mismatch
+						? cs.submitPromptToConversation!(targetId!, {
 								text: msg.text,
 								attachments: msg.attachments,
 								queue: msg.queue,
 								interrupt: msg.interrupt,
 								clientId: msg.clientId,
 							})
-						: cs.prompt(msg.text, msg.attachments, msg.queue);
-					void promptPromise.catch((err: unknown) => {
-						send({
-							type: "notice",
-							level: "error",
-							text: `发送失败：${(err as Error)?.message ?? err}`,
-							textEn: `Failed to send: ${(err as Error)?.message ?? err}`,
+						: cs.submitPrompt
+							? cs.submitPrompt({
+									text: msg.text,
+									attachments: msg.attachments,
+									queue: msg.queue,
+									interrupt: msg.interrupt,
+									clientId: msg.clientId,
+								})
+							: cs.prompt(msg.text, msg.attachments, msg.queue);
+					void promptPromise
+						.then((verdict) => {
+							if (verdict && typeof verdict === "object" && verdict.ok === false) {
+								const reason = verdict.error ?? "发送失败";
+								rejectPrompt(reason, verdict.error ?? reason);
+							}
+						})
+						.catch((err: unknown) => {
+							const reason = (err as Error)?.message ?? String(err);
+							rejectPrompt(`发送失败：${reason}`, `Failed to send: ${reason}`);
 						});
-					});
 					break;
 				}
 				case "queue_remove":

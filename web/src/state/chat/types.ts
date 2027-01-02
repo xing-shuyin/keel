@@ -276,6 +276,8 @@ export interface ChatState {
 
 	schedulerTasks: SchedulerTaskView[];
 	trashedSessions?: import("../../../../shared/protocol.js").TrashedSessionItem[];
+	/** 最近一次「发送被拒」回执（#1304）：输入框据此恢复原文与附件 */
+	promptRejection?: { promptId?: string; reason: string; reasonEn?: string; at: number };
 	pluginPanelGroups: PluginPanelGroup[];
 	cliModelDiscovery?: Record<string, CliEngineDiscoveryState>;
 	engineQuota?: Record<string, EngineQuotaSnapshot>;
@@ -722,6 +724,8 @@ export type Action =
 	  }
 	| { type: "optimistic_prompt_echo"; text: string; attachments?: PromptAttachment[]; clientId?: string }
 	| { type: "prompt_queued"; conversationId: string; text: string; clientId?: string }
+	/** #1304：这条输入没被受理（目标对话变了 / 内容为空 / 提交抛错），前端把原文还给输入框 */
+	| { type: "prompt_rejected"; promptId?: string; reason: string; reasonEn?: string }
 	| { type: "optimistic_queue_remove"; kind: "steer" | "followUp"; text: string; index?: number; id?: string }
 	| { type: "optimistic_delete_session"; path: string }
 	| { type: "optimistic_delete_project_sessions"; cwd: string }

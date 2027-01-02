@@ -510,8 +510,14 @@ export class ClientRuntime {
 	}
 
 	/** 删除或撤回队列中的一条后，由同一提交面重建 SDK 两条队列。 */
-	async removeQueued(kind: "steer" | "followUp", text: string, index?: number, id?: string): Promise<void> {
-		await this.turnSubmission.removeQueued(kind, text, index, id);
+	async removeQueued(
+		kind: "steer" | "followUp",
+		text: string,
+		index?: number,
+		id?: string,
+		conversationId?: string,
+	): Promise<void> {
+		await this.turnSubmission.removeQueued(kind, text, index, id, conversationId);
 	}
 
 	/** 按对话撤回队列中的一条（多端共享视图：不切宿主活动对话）。 */

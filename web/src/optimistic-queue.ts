@@ -510,8 +510,8 @@ export function reconcileOptimisticQueue(
 
 		if (isLandedInMessages(add)) return;
 		if (add.confirmedAt !== undefined) {
-			if (!incomingState.isStreaming) return;
-		} else if (!incomingState.isStreaming) {
+			if (!incomingState.isStreaming && !incomingState.compaction) return;
+		} else if (!incomingState.isStreaming && !incomingState.compaction) {
 			return;
 		}
 		const list = listOf(add.kind);
@@ -671,4 +671,76 @@ export function reconcileOptimisticPromptEchoes(
 		messages: appendEchoes.length > 0 ? [...messages, ...appendEchoes] : messages,
 	};
 	return { tracker: nextTracker, state: nextState };
+}
+
+/**
+ * #1304：发送被服务端明确拒绝（prompt_rejected）时，只回滚**这一条** clientId 对应的
+ * 乐观占位（队列项、桥接项、回显气泡），绝不像 rollbackUnconfirmedOptimisticAdds 那样
+ * 把整个会话未确认的输入一锅端（并发连发两条时，另一条可能已被服务端收下）。
+ */
+export function rollbackOptimisticPromptByClientId(
+	tracker: OptimisticQueueTracker,
+	state: UiState | null,
+	clientId: string | undefined,
+): { tracker: OptimisticQueueTracker; state: UiState | null } {
+	const matchesAdd = (a: PendingQueueAdd): boolean => (clientId ? a.clientId === clientId : false);
+	const matchesEcho = (e: PendingPromptEcho): boolean => Boolean(clientId && e.clientId === clientId);
+	const removeAdd = (list: readonly PendingQueueAdd[]): PendingQueueAdd[] => list.filter((a) => !matchesAdd(a));
+	const removeEcho = (list: readonly PendingPromptEcho[]): PendingPromptEcho[] => list.filter((e) => !matchesEcho(e));
+
+	const nextAdds = removeAdd(tracker.adds);
+	const nextBridges = removeAdd(bridgesOf(tracker));
+	const nextEchoes = removeEcho(tracker.echoes);
+	const nextTracker: OptimisticQueueTracker = {
+		...tracker,
+		adds: nextAdds,
+		bridges: nextBridges,
+		echoes: nextEchoes,
+	};
+	if (!state) return { tracker: nextTracker, state };
+
+	const removedAdds = [...tracker.adds, ...bridgesOf(tracker)].filter(
+		(a) => matchesAdd(a) && a.conversationId === state.conversationId,
+	);
+	const removedEchoIds = new Set(
+		tracker.echoes.filter((e) => matchesEcho(e) && e.conversationId === state.conversationId).map((e) => e.messageId),
+	);
+	if (removedAdds.length === 0 && removedEchoIds.size === 0) return { tracker: nextTracker, state };
+
+	let steering = [...state.queue.steering];
+	let followUp = [...state.queue.followUp];
+	const currentEntries = queueEntriesOf(state.queue);
+	let steeringEntries = [...currentEntries.steering];
+	let followUpEntries = [...currentEntries.followUp];
+	for (const item of removedAdds) {
+		// 如果同 clientId 已经被权威快照落地（entries 里有同 clientId 的项），不回滚权威条目：
+		// 这种情况下 prompt_rejected 只是迟到/重复帧，消息其实已经送达。
+		const authoritative =
+			state.queue.entries &&
+			((state.queue.entries.steering ?? []).some((e) => e.clientId === clientId) ||
+				(state.queue.entries.followUp ?? []).some((e) => e.clientId === clientId));
+		if (authoritative) continue;
+		if (item.kind === "steer") {
+			steering = removeQueuedByIndexOrText(steering, item.formattedText);
+			steeringEntries = removeQueueEntry(steeringEntries, item.formattedText, undefined, item.item.id);
+		} else {
+			followUp = removeQueuedByIndexOrText(followUp, item.formattedText);
+			followUpEntries = removeQueueEntry(followUpEntries, item.formattedText, undefined, item.item.id);
+		}
+	}
+
+	const nextMessages =
+		removedEchoIds.size > 0 ? state.messages.filter((m) => !removedEchoIds.has(m.id)) : state.messages;
+	return {
+		tracker: nextTracker,
+		state: {
+			...state,
+			queue: {
+				steering,
+				followUp,
+				entries: { steering: steeringEntries, followUp: followUpEntries },
+			},
+			messages: nextMessages,
+		},
+	};
 }

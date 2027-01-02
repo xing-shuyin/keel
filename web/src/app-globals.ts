@@ -48,6 +48,8 @@ export interface AppGlobals {
 	folderUploadMaxMb: number;
 	engineCapabilities: AgentEngineCapabilities;
 	engines?: EngineStatus[];
+	/** 最近一次服务端发送被拒回执（#1304）：输入框据此把原文/附件恢复回来。 */
+	promptRejection: { promptId?: string; reason: string; reasonEn?: string; at: number } | null;
 	/** 回收站列表（单源 = useChat 的 chat.trashedSessions；侧栏回收站只读这一个字段，不再二次 useChat）。 */
 	trashedSessions: TrashedSessionItem[];
 }
@@ -67,6 +69,7 @@ export const DEFAULT_APP_GLOBALS: AppGlobals = {
 	workspaceUploadMaxMb: 100,
 	folderUploadMaxMb: 32,
 	engineCapabilities: DEFAULT_ENGINE_CAPABILITIES,
+	promptRejection: null,
 	trashedSessions: [],
 };
 
@@ -116,7 +119,8 @@ function same(a: AppGlobals, b: AppGlobals): boolean {
 		sameShallow(a.engineCapabilities, b.engineCapabilities) &&
 		sameEngines(a.engines, b.engines) &&
 		sameShallow(a.service, b.service) &&
-		a.trashedSessions === b.trashedSessions
+		a.trashedSessions === b.trashedSessions &&
+		a.promptRejection === b.promptRejection
 	);
 }
 
