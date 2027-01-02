@@ -47,6 +47,20 @@ export class SharedSeatViews {
 		return this.viewers.get(viewerId);
 	}
 
+	/**
+	 * 该对话是否有**在线且可写**的共享视图查看端（#1298）。
+	 * 有的话：持有端窗口断了也不能把问卷/审批按「无人在线」判掉——查看端就是用户的窗口。
+	 */
+	hasWritableViewer(ownerId: string, conversationId: string): boolean {
+		for (const entry of this.viewers.values()) {
+			if (entry.ownerId !== ownerId) continue;
+			if (entry.readOnly) continue;
+			if (entry.conversationId !== conversationId) continue;
+			return true;
+		}
+		return false;
+	}
+
 	open(
 		viewerId: string,
 		ownerId: string,

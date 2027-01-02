@@ -165,6 +165,8 @@ export interface AcpElicitationCreateParams {
 }
 
 export type AcpElicitationResult =
-	{ action: "accept"; content: Record<string, unknown> } | { action: "decline" } | { action: "cancel" };
+	| { action: "accept"; content: Record<string, unknown>; _meta?: Record<string, unknown> }
+	| { action: "decline"; _meta?: Record<string, unknown> }
+	| { action: "cancel"; _meta?: Record<string, unknown> };
 
 export type AcpCancelMode = "request" | "notification";

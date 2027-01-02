@@ -135,6 +135,7 @@ export abstract class EngineSeatService implements EngineService {
 				crossEngineDeliver: this.crossEngineDeliver,
 				elsewhere: () => listSeatElsewhere(this.sessions, clientId),
 				isHeldElsewhere: (convId) => isSeatHeldByOther(this.sessions, clientId, convId),
+				hasWritableViewer: (convId) => this.sharedViews.hasWritableViewer(clientId, convId),
 				schedulerStore: () => this.schedulerStore,
 				claimStore: () => this.claimStore,
 				parallelPeersProvider: () => this.parallelPeersProvider,

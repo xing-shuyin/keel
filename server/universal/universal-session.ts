@@ -259,6 +259,15 @@ import {
 
 const DETACHED_CLIENT_GRACE_MS = 30_000;
 
+/** 断开宽限期（毫秒）：默认 30s；`KEEL_DETACH_GRACE_MS` 可覆盖（真机用例把 30s 压到毫秒级）。 */
+function detachGraceMs(): number {
+	const raw = process.env.KEEL_DETACH_GRACE_MS?.trim();
+	if (!raw) return DETACHED_CLIENT_GRACE_MS;
+	const value = Number(raw);
+	if (!Number.isFinite(value) || value < 0) return DETACHED_CLIENT_GRACE_MS;
+	return Math.min(value, 10 * 60_000);
+}
+
 export class UniversalSession implements DispatchSession {
 	public cwd: string;
 	private readonly clientId: string;
@@ -341,11 +350,12 @@ export class UniversalSession implements DispatchSession {
 
 	private readonly approvals: ApprovalQueue;
 
-	private readonly detachGrace = new DetachGrace(DETACHED_CLIENT_GRACE_MS, {
+	private readonly detachGrace = new DetachGrace(detachGraceMs(), {
 		isDisposed: () => this.disposed,
 		sinkCount: () => this.sinks.size,
 		onExpire: () => {
-			this.denyPendingApprovals("no attached client");
+			// 有在线可作答的共享视图查看端时，不能按「无人在线」把待答项判掉（#1298）。
+			this.denyPendingApprovalsForDetachedConversations();
 			this.cancelPendingQuestions("no attached client");
 		},
 	});
@@ -387,6 +397,7 @@ export class UniversalSession implements DispatchSession {
 		return this.uiBridge.webUi;
 	}
 	private readonly elseWhereCheck?: (convId: string) => boolean;
+	private readonly writableViewerCheck?: (convId: string) => boolean;
 	private readonly updater: UpdateChecker;
 	constructor(opts: UniversalSessionOptions) {
 		this.clientId = opts.clientId;
@@ -413,6 +424,7 @@ export class UniversalSession implements DispatchSession {
 		this.crossEngineDeliver = opts.crossEngineDeliver;
 		this.elsewhereProvider = opts.elsewhere;
 		this.elseWhereCheck = opts.isHeldElsewhere;
+		this.writableViewerCheck = opts.hasWritableViewer;
 		this.internalMcpUrl = opts.internalMcpUrl;
 		this.lang = opts.lang ?? "zh";
 
@@ -520,7 +532,7 @@ export class UniversalSession implements DispatchSession {
 				session.thinkingLevel = value;
 			},
 			send: (msg) => session.send(msg),
-			canWaitForDetachedClient: () => session.canWaitForDetachedClient(),
+			canWaitForDetachedClient: (conversationId?: string) => session.canWaitForDetachedClient(conversationId),
 			emitNotice: (level, text, textEn) => session.emitNotice(level, text, textEn),
 			emitConversations: () => session.emitConversations(),
 			pushQuestionQueue: () => session.pushQuestionQueue(),
@@ -677,13 +689,34 @@ export class UniversalSession implements DispatchSession {
 		this.detachGrace.arm();
 	}
 
-	private canWaitForDetachedClient(): boolean {
-		return this.detachGrace.canWait();
+	/**
+	 * 持有端窗口断了，但这一轮还能等下去吗？
+	 * - 宽限期内（刚断开，可能马上重连）：等；
+	 * - 该对话有在线且可作答的共享视图查看端：等（#1298 —— 查看端就是用户的窗口）。
+	 */
+	private canWaitForDetachedClient(conversationId?: string): boolean {
+		if (this.detachGrace.canWait()) return true;
+		return this.hasWritableViewer(conversationId);
+	}
+
+	private hasWritableViewer(conversationId?: string): boolean {
+		if (!this.writableViewerCheck) return false;
+		const convId = conversationId ?? this.activeConvId;
+		if (!convId) return false;
+		try {
+			return this.writableViewerCheck(convId) === true;
+		} catch {
+			return false;
+		}
 	}
 
 	private cancelPendingQuestions(reason: string): void {
 		const conversations = new Set(this.askWaiter.list().map((item) => item.conversationId));
-		for (const conversationId of conversations) this.askWaiter.cancelConversation(conversationId, reason);
+		for (const conversationId of conversations) {
+			// 该对话还有在线可作答的查看端时不取消（#1298）
+			if (this.hasWritableViewer(conversationId)) continue;
+			this.askWaiter.cancelConversation(conversationId, reason);
+		}
 	}
 
 	private pendingApprovalsForSnapshot(conversationId: string): UiToolApproval[] {
@@ -709,7 +742,7 @@ export class UniversalSession implements DispatchSession {
 					at: Date.now(),
 				});
 
-				if (this.sinks.size === 0 && !this.canWaitForDetachedClient()) {
+				if (this.sinks.size === 0 && !this.canWaitForDetachedClient(conversationId)) {
 					return { cancelled: true, reason: "No attached client" };
 				}
 				if (this.stateStore?.getSettingsSnapshot(this.clientId)?.questionnaireEnabled === false)
@@ -1216,6 +1249,15 @@ export class UniversalSession implements DispatchSession {
 
 	private denyPendingApprovals(reason: string, conversationId?: string): void {
 		this.approvals.denyPending(reason, conversationId);
+	}
+
+	/** 断开宽限到期：只拒掉**没有任何在线可作答查看端**的待批项。 */
+	private denyPendingApprovalsForDetachedConversations(): void {
+		for (const convId of this.approvals.pendingConversationIds()) {
+			if (this.hasWritableViewer(convId)) continue;
+			this.approvals.denyPending("no attached client", convId);
+		}
+		this.approvals.denyPending("no attached client");
 	}
 
 	private async abortConversation(

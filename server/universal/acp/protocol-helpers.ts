@@ -308,6 +308,31 @@ export async function askAcpElicitationQuestions(
 	return { questions, schema, result };
 }
 
+/**
+ * 取消原因（#1298）：只有用户**明确**取消才该被 Agent 理解成「用户取消」。
+ * 无人可答、超时、问卷被关掉都是系统侧的取消，必须把原因带回去。
+ */
+export type AcpCancelReason = "user" | "no-client" | "timeout" | "disabled" | "aborted";
+
+export function acpElicitationCancelReason(result: QuestionResult): AcpCancelReason | undefined {
+	if (result === null) return "aborted";
+	if (typeof result !== "object" || Array.isArray(result)) return undefined;
+	if ("status" in result && result.status === "timed_out") return "timeout";
+	if ("cancelled" in result && result.cancelled) {
+		const reason = typeof result.reason === "string" ? result.reason : "";
+		if (/no attached client/i.test(reason)) return "no-client";
+		if (/questionnaire disabled/i.test(reason)) return "disabled";
+		return "user";
+	}
+	return undefined;
+}
+
+/** 系统侧取消时附带 `_meta.keel.cancelReason`，让适配器/Agent 能区分「用户取消」与「没人可答」。 */
+export function acpCancelMeta(reason: AcpCancelReason | undefined): { _meta?: Record<string, unknown> } {
+	if (!reason || reason === "user") return {};
+	return { _meta: { keel: { cancelReason: reason } } };
+}
+
 export async function handleAcpElicitationRequest(
 	params: AcpElicitationCreateParams,
 	sink: AgentEventSink,
@@ -316,7 +341,8 @@ export async function handleAcpElicitationRequest(
 	const { questions, schema, result } = await askAcpElicitationQuestions(params, sink, controller);
 	if (result === null || (typeof result === "object" && !Array.isArray(result))) {
 		const content = acpElicitationContent(questions, schema, result);
-		return Object.keys(content).length > 0 ? { action: "accept", content } : { action: "cancel" };
+		if (Object.keys(content).length > 0) return { action: "accept", content };
+		return { action: "cancel", ...acpCancelMeta(acpElicitationCancelReason(result)) };
 	}
 	return { action: "accept", content: acpElicitationContent(questions, schema, result) };
 }

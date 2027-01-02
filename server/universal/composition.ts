@@ -109,6 +109,11 @@ export interface UniversalSessionOptions {
 	elsewhere?: () => ElsewhereRunning[];
 
 	isHeldElsewhere?: (convId: string) => boolean;
+	/**
+	 * 该对话是否有**在线且可作答**的共享视图查看端（#1298）。
+	 * 有的话：即使持有端窗口断了，问卷/审批也能送达，不能按「无人在线」取消。
+	 */
+	hasWritableViewer?: (convId: string) => boolean;
 	internalMcpUrl?: () => string | null;
 }
 
@@ -143,7 +148,7 @@ export interface UniversalSessionCompositionHost {
 	thinkingLevel: string;
 
 	send(msg: ServerMessage): void;
-	canWaitForDetachedClient(): boolean;
+	canWaitForDetachedClient(conversationId?: string): boolean;
 	emitNotice(level: "info" | "warning" | "error", text: string, textEn?: string): void;
 	emitConversations(): UniversalConversation[];
 	pushQuestionQueue(): void;
@@ -232,7 +237,7 @@ export function composeUniversalSession(
 	const approvals = new ApprovalQueue({
 		clientId: () => host.clientId,
 		sinkCount: () => host.sinks.size,
-		canWaitForDetachedClient: () => host.canWaitForDetachedClient(),
+		canWaitForDetachedClient: (conversationId?: string) => host.canWaitForDetachedClient(conversationId),
 		defaultDriver: () => host.driver,
 		send: (msg) => host.send(msg),
 		emitNotice: (level, text, textEn) => host.emitNotice(level, text, textEn),

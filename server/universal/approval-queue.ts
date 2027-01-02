@@ -5,7 +5,7 @@ import type { BaseAgentDriver } from "./driver-base.js";
 export interface ApprovalQueueHost {
 	clientId: () => string;
 	sinkCount: () => number;
-	canWaitForDetachedClient: () => boolean;
+	canWaitForDetachedClient: (conversationId?: string) => boolean;
 	defaultDriver: () => BaseAgentDriver;
 	send: (msg: ServerMessage) => void;
 	emitNotice: (level: "info" | "warning" | "error", text: string, textEn?: string) => void;
@@ -57,7 +57,7 @@ export class ApprovalQueue {
 			...(convId ? { conversationId: convId } : {}),
 			...(opts?.suggestions ? { suggestions: opts.suggestions } : {}),
 		};
-		if (this.host.sinkCount() === 0 && !this.host.canWaitForDetachedClient()) {
+		if (this.host.sinkCount() === 0 && !this.host.canWaitForDetachedClient(convId)) {
 			void driver.respondApproval(requestId, "deny", undefined, "no attached client");
 			this.host.emitNotice(
 				"warning",
@@ -126,6 +126,15 @@ export class ApprovalQueue {
 			this.host.send({ type: "tool_approval_resolved", id });
 			this.pending.delete(id);
 		}
+	}
+
+	/** 待批项涉及的对话 id 列表（断开宽限到期时按对话判断是否还有在线可作答端）。 */
+	pendingConversationIds(): string[] {
+		const out = new Set<string>();
+		for (const entry of this.pending.values()) {
+			if (entry.conversationId) out.add(entry.conversationId);
+		}
+		return [...out];
 	}
 
 	pendingForSnapshot(conversationId: string): UiToolApproval[] {
