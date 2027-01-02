@@ -218,6 +218,47 @@ describe("SharedSeatViews：通用引擎共享会话", () => {
 		}
 	});
 
+	it("#1301 原持有端离线后，共享视图里直接切思考档位（还有别的窗口在线时才提示去原端）", async () => {
+		const root = makeTempDir();
+		const cwd = join(root, "proj");
+		mkdirSync(cwd, { recursive: true });
+		const service = new UniversalAgentService({ cwd, dataDir: join(root, "data"), engine: "claude" });
+		const ownerFrames: ServerMessage[] = [];
+		const ownerSend = (msg: ServerMessage) => void ownerFrames.push(msg);
+		const owner = await service.attach("owner", ownerSend);
+		const viewerSharedFrames: ServerMessage[] = [];
+		const viewerSend = (msg: ServerMessage) => void viewerSharedFrames.push(msg);
+		await service.attach("viewer", () => {}, viewerSend);
+		try {
+			await owner.prompt("seed");
+			const targetConvId = owner.activeConversationId!()!;
+			expect(service.openSharedConversation("viewer", "owner", targetConvId, viewerSend, { readOnly: false })).toBe(
+				true,
+			);
+
+			// 原持有端还有窗口在线：提示去原端切换，不在这一页乱改
+			viewerSharedFrames.length = 0;
+			expect(service.dispatchSharedConversationMessage("viewer", { type: "set_thinking", level: "high" })).toBe(true);
+			await waitFor(() => viewerSharedFrames.some((f) => f.type === "notice" && /原持有端/.test(String(f.text))));
+			expect(snapshotsOf(viewerSharedFrames).at(-1)?.thinkingLevel).not.toBe("high");
+
+			// 原持有端窗口断开（离线）：当前页面就是用户的窗口 —— 直接生效
+			service.detach("owner", ownerSend);
+			viewerSharedFrames.length = 0;
+			expect(service.dispatchSharedConversationMessage("viewer", { type: "set_thinking", level: "high" })).toBe(true);
+			try {
+				await waitFor(() => snapshotsOf(viewerSharedFrames).at(-1)?.thinkingLevel === "high");
+			} catch (err) {
+				throw new Error(
+					`${(err as Error).message} frames=${JSON.stringify(viewerSharedFrames.slice(-4))} last=${JSON.stringify(snapshotsOf(viewerSharedFrames).at(-1)?.thinkingLevel)}`,
+				);
+			}
+			expect(viewerSharedFrames.some((f) => f.type === "notice" && /原持有端/.test(String(f.text)))).toBe(false);
+		} finally {
+			await service.disposeAll();
+		}
+	}, 30_000);
+
 	it("只读拒绝写；斜杠命令不进模型；takeOverConversation 只附着不搬家", async () => {
 		const root = makeTempDir();
 		const cwd = join(root, "proj");

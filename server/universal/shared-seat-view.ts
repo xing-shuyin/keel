@@ -278,14 +278,31 @@ export class SharedSeatViews {
 				});
 				return true;
 			case "set_model":
-			case "set_thinking":
+			case "set_thinking": {
 				if (entry.readOnly) return rejectReadOnly();
+				// #1301：原持有端窗口已经离线（没人连着）时，用户就在这一页 —— 直接在这里生效，
+				// 不再让他去找一个已经不存在的「原持有端」。还有别的窗口在线时才提示去原端切换，
+				// 避免两个在线窗口互相打架。
+				const ownerOnline = owner.sinkCount() > 0;
+				if (!ownerOnline) {
+					const fail = (error: unknown): void =>
+						notice("error", `切换失败：${errorText(error)}`, `Failed to switch: ${errorText(error)}`);
+					try {
+						const run = msg.type === "set_model" ? owner.setModel(msg.modelId) : owner.setThinking(msg.level);
+						void Promise.resolve(run).then(() => this.refreshViewer(viewerId, { force: true }), fail);
+					} catch (error) {
+						fail(error);
+					}
+					return true;
+				}
+				// 原持有端还有窗口在线：说明原因，并给出**当前页面**就能用的下一步（#1301）
 				notice(
 					"info",
-					"该引擎的模型 / 思考档位按席位共享，请在原持有端切换",
-					"Model / thinking settings on this engine are shared per seat; switch them on the original endpoint.",
+					"该引擎的模型 / 思考档位按席位共享，请在原持有端切换；也可以点「接管控制权」把这一页变成原端",
+					"Model / thinking settings on this engine are shared per seat — switch them on the original endpoint, or use “Take over control” to make this page the original endpoint.",
 				);
 				return true;
+			}
 			case "set_plan_mode":
 				if (entry.readOnly) return rejectReadOnly();
 				void owner.setPlanMode(msg.enabled, conv.id).catch(() => {});
