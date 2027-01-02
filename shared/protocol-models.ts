@@ -176,11 +176,20 @@ export interface CliModelOverride {
 	contextWindow?: number;
 }
 
+/** 发现失败时的诊断详情（#1300）：技术路径与原始错误，界面默认折叠。 */
+export interface CliDiscoveryDiagnostics {
+	cachePath?: string;
+	cacheError?: string;
+	cacheFailureKind?: "missing" | "permission" | "corrupt" | "unreadable";
+	source?: "cli-cache" | "cli-bundled";
+}
+
 export interface CliEngineDiscoveryState {
 	engine: string;
 	status: CliDiscoveryStatus;
 	updatedAt: number;
 	error?: string;
+	diagnostics?: CliDiscoveryDiagnostics;
 	models: CliDiscoveredModel[];
 	overrides: Record<string, CliModelOverride>;
 }

@@ -4368,6 +4368,7 @@
 	"cliDiscoveryStatusStale": "使用缓存（刷新失败）",
 	"cliDiscoveryStatusError": "发现失败",
 	"cliDiscoveryStatusEmpty": "暂无数据",
+	"cliDiscoveryDiagnostics": "诊断详情",
 	"cliDiscoveryUpdatedAt": "更新时间",
 	"cliDiscoveryUnknown": "未知",
 	"cliDiscoveryOverride": "覆盖模型参数",

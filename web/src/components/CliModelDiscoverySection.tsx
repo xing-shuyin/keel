@@ -167,6 +167,20 @@ export function CliModelDiscoverySection({
 				{state?.error ? <span style={{ color: "var(--red)" }}>{state.error}</span> : null}
 			</div>
 
+			{/* #1300：技术路径与原始错误收进可展开的诊断详情，平时不占版面 */}
+			{state?.diagnostics &&
+			(state.diagnostics.cachePath || state.diagnostics.cacheError || state.diagnostics.source) ? (
+				<details className="cli-discovery-diagnostics" style={{ fontSize: "var(--fs-11-5)", color: "var(--text-dim)" }}>
+					<summary style={{ cursor: "pointer" }}>{t("cliDiscoveryDiagnostics")}</summary>
+					<div style={{ marginTop: 6, display: "flex", flexDirection: "column", gap: 2, fontFamily: "var(--mono)" }}>
+						{state.diagnostics.source ? <span>source: {state.diagnostics.source}</span> : null}
+						{state.diagnostics.cacheFailureKind ? <span>kind: {state.diagnostics.cacheFailureKind}</span> : null}
+						{state.diagnostics.cachePath ? <span>path: {state.diagnostics.cachePath}</span> : null}
+						{state.diagnostics.cacheError ? <span>error: {state.diagnostics.cacheError}</span> : null}
+					</div>
+				</details>
+			) : null}
+
 			<div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
 				{(state?.models ?? []).length === 0 ? (
 					<div style={{ padding: 16, textAlign: "center", color: "var(--text-faint)", fontSize: "var(--fs-12)" }}>

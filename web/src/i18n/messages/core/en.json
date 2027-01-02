@@ -4368,6 +4368,7 @@
 	"cliDiscoveryStatusStale": "Cached (refresh failed)",
 	"cliDiscoveryStatusError": "Discovery failed",
 	"cliDiscoveryStatusEmpty": "Empty",
+	"cliDiscoveryDiagnostics": "Diagnostics",
 	"cliDiscoveryUpdatedAt": "Updated",
 	"cliDiscoveryUnknown": "Unknown",
 	"cliDiscoveryOverride": "Override model settings",
