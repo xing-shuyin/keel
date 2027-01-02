@@ -86,6 +86,8 @@ export interface MaterialBlob {
 export interface QueuedPromptItem {
 	id: string;
 	clientId?: string;
+	/** true = 仍在 Keel 暂存层等待压缩结束（尚未交给 SDK），可无损撤回（#1305）。 */
+	parked?: boolean;
 	text: string;
 	attachments?: QueuedPromptAttachment[];
 	createdAt?: number;

@@ -225,13 +225,15 @@ export class ConversationQueues {
 		return true;
 	}
 
-	view(): ConversationQueueView {
+	view(parked: readonly { kind: QueueKind; entry: QueuedMessageEntry }[] = []): ConversationQueueView {
+		const parkedSteer = parked.filter((p) => p.kind === "steer").map((p) => p.entry);
+		const parkedFollow = parked.filter((p) => p.kind !== "steer").map((p) => p.entry);
 		return {
-			steering: this.texts("steer"),
-			followUp: this.texts("followUp"),
+			steering: [...this.texts("steer"), ...parkedSteer.map((e) => e.text)],
+			followUp: [...this.texts("followUp"), ...parkedFollow.map((e) => e.text)],
 			entries: {
-				steering: toQueuedPromptItems(this.entries("steer")),
-				followUp: toQueuedPromptItems(this.entries("followUp")),
+				steering: toQueuedPromptItems([...this.entries("steer"), ...parkedSteer]),
+				followUp: toQueuedPromptItems([...this.entries("followUp"), ...parkedFollow]),
 			},
 		};
 	}

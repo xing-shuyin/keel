@@ -22,6 +22,8 @@ export function removeQueuedByIndexOrText(list: readonly string[], text: string,
 export interface QueuedMessageEntry {
 	id: string;
 	clientId?: string;
+	/** true = 仍在 Keel 暂存层等待压缩门打开（尚未进入 SDK 队列），可无损撤回（#1305）。 */
+	parked?: boolean;
 
 	controllerId?: string;
 	text: string;
@@ -54,11 +56,13 @@ export function createQueuedEntry(
 		images?: QueuedImageRef[];
 		attachments?: readonly PromptAttachment[];
 		createdAt?: number;
+		parked?: boolean;
 	},
 ): QueuedMessageEntry {
 	return {
 		id: opts?.id || generateQueueId(),
 		...(opts?.clientId ? { clientId: opts.clientId } : {}),
+		...(opts?.parked ? { parked: true } : {}),
 		...(opts?.controllerId ? { controllerId: opts.controllerId } : {}),
 		text,
 		images: opts?.images,
@@ -205,6 +209,7 @@ export function toQueuedPromptItems(entries: readonly QueuedMessageEntry[]): Que
 	return entries.map((e) => ({
 		id: e.id,
 		...(e.clientId ? { clientId: e.clientId } : {}),
+		...(e.parked ? { parked: true } : {}),
 		text: e.text,
 		attachments: toQueuedPromptAttachments(e.attachments),
 		createdAt: e.createdAt,

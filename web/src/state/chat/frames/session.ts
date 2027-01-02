@@ -182,6 +182,14 @@ export const sessionFrames: FrameHandlerMap = {
 			...(msg.clientId ? { clientId: msg.clientId } : {}),
 		});
 	},
+	queue_remove_failed: (ctx, msg) => {
+		ctx.dispatch({
+			type: "queue_remove_failed",
+			...(msg.id ? { id: msg.id } : {}),
+			kind: msg.kind,
+			text: msg.text,
+		});
+	},
 	prompt_rejected: (ctx, msg) => {
 		const { dispatch } = ctx;
 		dispatch({

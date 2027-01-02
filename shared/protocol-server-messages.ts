@@ -302,6 +302,7 @@ export type ServerMessage =
 	 * 带 `promptId` 便于前端把原文/附件还给输入框（同一 `promptId` 重发不会重复执行）。
 	 */
 	| { type: "prompt_rejected"; promptId?: string; reason: string; reasonEn?: string }
+	| { type: "queue_remove_failed"; id?: string; kind: "steer" | "followUp"; text: string }
 	| { type: "scm_changed" }
 	| { type: "extension_inventory_changed" }
 	| { type: "heartbeat"; hostMetrics?: UiHostMetrics; latencyMs?: number }

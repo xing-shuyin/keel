@@ -48,6 +48,11 @@ export type { ConversationRetry };
 export class Conversation {
 	readonly meta: ConversationMeta;
 	readonly queues = new ConversationQueues();
+	/** 压缩暂存层挂在会话上的队列投影（由 PromptParking 同步写入，快照与撤回共用一份事实，#1305）。 */
+	private parkedQueueState: {
+		kind: import("./queues.js").QueueKind;
+		entry: import("../../../../../shared/queue-utils.js").QueuedMessageEntry;
+	}[] = [];
 	private phaseState: ConversationPhase = "idle";
 
 	private compactionState: ConversationCompaction | null = null;
@@ -139,6 +144,7 @@ export class Conversation {
 	retire(): void {
 		this.phaseState = transition(this.phaseState, "retiring");
 		this.queues.clear();
+		this.parkedQueueState = [];
 	}
 
 	finishRetire(): void {
@@ -221,6 +227,26 @@ export class Conversation {
 
 	get compaction(): ConversationCompaction | null {
 		return this.compactionState;
+	}
+
+	setParkedQueueEntries(
+		entries: readonly {
+			kind: import("./queues.js").QueueKind;
+			entry: import("../../../../../shared/queue-utils.js").QueuedMessageEntry;
+		}[],
+	): void {
+		this.parkedQueueState = [...entries];
+	}
+
+	parkedQueueEntries(): readonly import("../../../../../shared/queue-utils.js").QueuedMessageEntry[] {
+		return this.parkedQueueState.map((p) => p.entry);
+	}
+
+	parkedQueueItems(): readonly {
+		kind: import("./queues.js").QueueKind;
+		entry: import("../../../../../shared/queue-utils.js").QueuedMessageEntry;
+	}[] {
+		return this.parkedQueueState;
 	}
 
 	setCompaction(next: ConversationCompaction | null): boolean {

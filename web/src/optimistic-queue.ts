@@ -744,3 +744,35 @@ export function rollbackOptimisticPromptByClientId(
 		},
 	};
 }
+
+/** #1305：撤回请求失败时把服务端队列里的条目加回乐观 tracker 让界面恢复显示。 */
+export function restoreOptimisticQueueItem(
+	tracker: OptimisticQueueTracker,
+	state: UiState | null,
+	item: { kind: "steer" | "followUp"; text: string; id?: string },
+): { tracker: OptimisticQueueTracker; state: UiState | null } {
+	const nextRemoves = tracker.removes.filter(
+		(r) => !(item.id ? r.id === item.id : r.kind === item.kind && r.text === item.text),
+	);
+	const nextTracker = { ...tracker, removes: nextRemoves };
+	if (!state) return { tracker: nextTracker, state };
+	const entries = queueEntriesOf(state.queue);
+	const list = item.kind === "steer" ? [...state.queue.steering] : [...state.queue.followUp];
+	const listEntries = item.kind === "steer" ? [...entries.steering] : [...entries.followUp];
+	if (listEntries.some((e) => (item.id ? e.id === item.id : isSameQueuedPrompt(e.text, item.text)))) {
+		return { tracker: nextTracker, state };
+	}
+	const entry: QueuedPromptItem = { id: item.id ?? `restore-${Date.now()}`, text: item.text };
+	list.push(item.text);
+	listEntries.push(entry);
+	return {
+		tracker: nextTracker,
+		state: {
+			...state,
+			queue:
+				item.kind === "steer"
+					? { ...state.queue, steering: list, entries: { ...entries, steering: listEntries } }
+					: { ...state.queue, followUp: list, entries: { ...entries, followUp: listEntries } },
+		},
+	};
+}

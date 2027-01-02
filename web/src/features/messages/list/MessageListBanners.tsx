@@ -30,6 +30,7 @@ export function QueuedMessage({
 	index,
 	id,
 	attachments,
+	parked,
 	onRemoveQueued,
 	onRecallQueued,
 }: {
@@ -39,6 +40,7 @@ export function QueuedMessage({
 	index: number;
 	id?: string;
 	attachments?: PromptAttachment[];
+	parked?: boolean;
 	onRemoveQueued?: (
 		kind: "steer" | "followUp",
 		text: string,
@@ -74,7 +76,7 @@ export function QueuedMessage({
 			<div className="msg-meta">
 				<span className="msg-role">{t("role.user")}</span>
 				<span className={`queued-tag ${kind === "steer" ? "steer" : "follow"}`}>
-					{kind === "steer" ? t("queueSteerTag") : t("queueFollowTag")}
+					{parked ? t("queueParkedTag") : kind === "steer" ? t("queueSteerTag") : t("queueFollowTag")}
 				</span>
 				<div className="msg-queued-actions">
 					{onRecallQueued && (

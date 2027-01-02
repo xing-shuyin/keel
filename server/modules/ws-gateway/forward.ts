@@ -322,7 +322,22 @@ export function createForwarder(
 					break;
 				}
 				case "queue_remove":
-					void cs.removeQueued(msg.kind, msg.text, msg.index, msg.id);
+					void Promise.resolve(cs.removeQueued(msg.kind, msg.text, msg.index, msg.id, msg.conversationId)).catch(
+						(err: unknown) => {
+							send({
+								type: "notice",
+								level: "warning",
+								text: `撤回失败：${err instanceof Error ? err.message : String(err)}`,
+								textEn: `Failed to withdraw: ${err instanceof Error ? err.message : String(err)}`,
+							});
+							send({
+								type: "queue_remove_failed",
+								...(msg.id ? { id: msg.id } : {}),
+								kind: msg.kind,
+								text: msg.text,
+							});
+						},
+					);
 					break;
 				case "draft_update":
 					cs.saveDraft?.(msg.sessionId, msg.text, msg.ts, msg.attachments);

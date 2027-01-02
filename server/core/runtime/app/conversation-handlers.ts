@@ -59,7 +59,7 @@ export interface ConversationDispatchHandlers {
 }
 
 export function emptyView(conv: Conversation): SnapshotConversationView {
-	const queue = conv.queues.view();
+	const queue = conv.queues.view(conv.parkedQueueItems());
 	return {
 		conversationId: conv.id,
 		sessionId: conv.meta.sessionFile ?? conv.id,

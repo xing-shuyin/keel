@@ -84,6 +84,14 @@ export function reduceMessages(state: ChatState, action: Action): ChatState | un
 				},
 			};
 		}
+		case "queue_remove_failed": {
+			const restored = restoreOptimisticQueueItem(state.optimisticQueue, state.state, {
+				kind: action.kind,
+				text: action.text,
+				...(action.id ? { id: action.id } : {}),
+			});
+			return { ...state, optimisticQueue: restored.tracker, ...(restored.state ? { state: restored.state } : {}) };
+		}
 		case "tool_delta": {
 			const prev = state.liveOutputs.get(action.toolCallId);
 			const prevText = prev?.text ?? "";

@@ -726,6 +726,7 @@ export type Action =
 	| { type: "prompt_queued"; conversationId: string; text: string; clientId?: string }
 	/** #1304：这条输入没被受理（目标对话变了 / 内容为空 / 提交抛错），前端把原文还给输入框 */
 	| { type: "prompt_rejected"; promptId?: string; reason: string; reasonEn?: string }
+	| { type: "queue_remove_failed"; id?: string; kind: "steer" | "followUp"; text: string }
 	| { type: "optimistic_queue_remove"; kind: "steer" | "followUp"; text: string; index?: number; id?: string }
 	| { type: "optimistic_delete_session"; path: string }
 	| { type: "optimistic_delete_project_sessions"; cwd: string }

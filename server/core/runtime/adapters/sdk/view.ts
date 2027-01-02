@@ -62,7 +62,7 @@ export function conversationViewFromSession(
 	session: TurnCapableSession | undefined,
 	tools?: readonly string[],
 ): SnapshotConversationView {
-	const queue = conv.queues.view();
+	const queue = conv.queues.view(conv.parkedQueueItems());
 	return {
 		conversationId: conv.id,
 		sessionId: session?.sessionId ?? conv.meta.sessionFile ?? conv.id,
