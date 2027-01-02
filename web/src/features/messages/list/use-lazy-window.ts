@@ -161,11 +161,7 @@ export function useLazyWindow({
 	}
 	hiddenRef.current = effectiveHidden;
 
-	/** 元素（高 base → 变成 h）是否整块在视口上沿之上 —— 它变高会顶掉阅读位置，需要补偿（#1306）。 */
-	const isAboveViewportTop = useCallback((top: number, base: number, h: number, rootTop: number): boolean => {
-		if (top <= rootTop + 1) return true;
-		return Math.min(top + base, top + h) <= rootTop + 1;
-	}, []);
+	const isAbove = useCallback(isAboveViewportTop, []);
 
 	const boxTopOf = useCallback((el: HTMLElement): number | null => {
 		const rects = el.getClientRects();
@@ -201,7 +197,7 @@ export function useLazyWindow({
 				el.dataset.lazyShown === "1" &&
 				top !== null &&
 				root !== null &&
-				isAboveViewportTop(top, base, h, root.getBoundingClientRect().top);
+				isAbove(top, base, h, root.getBoundingClientRect().top);
 			heightMetaRef.current.set(id, { h, len: fp });
 			heightsRef.current.set(id, h);
 			const keepBottom = root !== null && stickRef?.current === true && escapedRef?.current === false;
@@ -363,4 +359,10 @@ export function useLazyWindow({
 		attachEl,
 		storeHeight: applyHeight,
 	};
+}
+
+/** 元素（高 base → 变成 h）是否按**展开前**位置在视口上沿之上：它变高会顶掉阅读位置，需要补偿（#1306）。 */
+export function isAboveViewportTop(top: number, base: number, h: number, rootTop: number): boolean {
+	if (top <= rootTop + 1) return true;
+	return Math.min(top + base, top + h) <= rootTop + 1;
 }
